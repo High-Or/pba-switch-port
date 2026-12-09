@@ -1,0 +1,9 @@
+# Conteúdo do jogo e binários: uso pessoal, nunca versionar nem distribuir
+work/
+build/
+*.pck
+*.nro
+*.elf
+.DS_Store
+__pycache__/
+*.bak*
