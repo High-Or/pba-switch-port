@@ -1,136 +1,136 @@
-# Registro do build (fase 2, 2026-11-30 / 2026-12-01)
+# Build log (phase 2, 2026-11-30 / 2026-12-01)
 
-## VM colima
-Antes: 4 CPUs, 6 GiB, 40 GiB. Depois (`colima stop; colima start --cpu 8 --memory 12 --disk 60`): 8 CPUs, 11,65 GiB (`docker info`), `/var/lib/docker` 59 G. O container `openproject` (restart `unless-stopped`) voltou sozinho. Disco interno do host: 39 GiB livres no início, 20 GiB ao final.
+## colima VM
+Before: 4 CPUs, 6 GiB, 40 GiB. After (`colima stop; colima start --cpu 8 --memory 12 --disk 60`): 8 CPUs, 11,65 GiB (`docker info`), `/var/lib/docker` 59 G. The `openproject` container (restart `unless-stopped`) came back on its own. Host internal disk: 39 GiB free at the start, 20 GiB at the end.
 
-## O que foi baixado
-| Item | Tamanho |
+## What was downloaded
+| Item | Size |
 | --- | --- |
-| Imagem `devkitpro/devkita64:latest` (arm64) | 2,72 GB |
-| Imagem `pba-switch-build` (Ubuntu 24.04 + apt + Rust nightly + bindgen/cbindgen + cópia de /opt/devkitpro) | 6,74 GB |
-| Volume `pba-work`: clone bavvtm `30230a14` + mesa-switch `0ff52079` + Godot `4.7.2-stable` + builds | 2,96 GB (bav 2,8 GB) |
+| Image `devkitpro/devkita64:latest` (arm64) | 2,72 GB |
+| Image `pba-switch-build` (Ubuntu 24.04 + apt + Rust nightly + bindgen/cbindgen + copy of /opt/devkitpro) | 6,74 GB |
+| Volume `pba-work`: bavvtm clone `30230a14` + mesa-switch `0ff52079` + Godot `4.7.2-stable` + builds | 2,96 GB (bav 2,8 GB) |
 | GDRE tools v2.7.4 macOS | 71 MB |
-| `docker system df` final: imagens 12,76 GB | |
+| Final `docker system df`: images 12,76 GB | |
 
-## Passos e saídas
-1. `build-env/Dockerfile` (replica `setup.sh` do bavvtm em Ubuntu 24.04 arm64; devkitPro copiado da imagem oficial, sem sudo nem dkp-pacman).
-2. `./build.sh mesa` com `ALLOW_DIRTY=1`: a checagem de checkout sujo do `build-unified-linux.sh` recusa o build porque `clone_mesa` copia os arquivos de overlay para dentro do clone. Resultado: `EXIT=0`, SDK `mesa-26.2.4-switch-unified-horizon-sdk.zip`, sha256 `33601d5a248f0bf2855a152132660d6f01abc742f33e1a664047aedf3c846782`.
-3. `./build.sh godot release`: `EXIT=0`, `build/release` (91 698 584 B, stripped) e `Godot_4.7.2-stable_switch.release.nro`. Só o template **release** foi compilado (o `debug` não).
-4. Módulos: `module_jolt_physics_enabled: False` em `platform-overlay/detect.py:70` ("disabled for now"); nenhum arquivo de `modules/jolt_physics` foi compilado. `webrtc` foi compilado (classes existem sem implementação).
-5. Projeto: `tools/apply_changes.py work/port` (remove addons beckett, duckpanel, discord-rpc-gd, webrtc_native e entradas de `project.godot`; stub de Discord; guarda `NetLink.available()` em `net_link.gd`/`net.gd`/`cable_club_panel.gd`; glifos Switch e troca A/B em `controls.gd`; remove links externos de `main_menu.gd`/`save_slots_menu.gd`; `3d/physics_engine="GodotPhysics3D"`). Todas as substituições exigem 1 ocorrência exata.
-6. `godot --headless --path work/port --import` (4.7.2): 6 s, só avisos de UID duplicado (já existiam).
-7. `godot --headless --path work/port --export-pack "Switch pack" out/PokemonBattleAdvanced.pck`: exit 0, 24 s, 0 erros; 352 MB, magic `GDPC`, formato 4, engine 4.7.2, 23 256 arquivos. Scripts compilados em `.gdc` (sem erro de parse); nenhuma entrada `res://addons/`. Preset em `work/port/export_presets.cfg` (plataforma Linux só para empacotar; ETC2/ASTC, sem S3TC/BPTC).
-8. `.nro`: no container, `nacptool --create "Pokemon Battle Advanced" ... 0.6.2a` e `elf2nro build/release ... --icon --nacp --romfsdir` (romfs com `applet_splash.rgba.z`). Cabeçalho `HOMEBREW`/`NRO0`; 91 692 312 B. Modo separado `.nro` + `.pck` (não fused).
+## Steps and outputs
+1. `build-env/Dockerfile` (replicates bavvtm's `setup.sh` on Ubuntu 24.04 arm64; devkitPro copied from the official image, without sudo or dkp-pacman).
+2. `./build.sh mesa` with `ALLOW_DIRTY=1`: the dirty-checkout check in `build-unified-linux.sh` refuses the build because `clone_mesa` copies the overlay files into the clone. Result: `EXIT=0`, SDK `mesa-26.2.4-switch-unified-horizon-sdk.zip`, sha256 `33601d5a248f0bf2855a152132660d6f01abc742f33e1a664047aedf3c846782`.
+3. `./build.sh godot release`: `EXIT=0`, `build/release` (91 698 584 B, stripped) and `Godot_4.7.2-stable_switch.release.nro`. Only the **release** template was compiled (not `debug`).
+4. Modules: `module_jolt_physics_enabled: False` in `platform-overlay/detect.py:70` ("disabled for now"); no file from `modules/jolt_physics` was compiled. `webrtc` was compiled (the classes exist without an implementation).
+5. Project: `tools/apply_changes.py work/port` (removes the beckett, duckpanel, discord-rpc-gd and webrtc_native addons and their `project.godot` entries; Discord stub; `NetLink.available()` guard in `net_link.gd`/`net.gd`/`cable_club_panel.gd`; Switch glyphs and A/B swap in `controls.gd`; removes external links from `main_menu.gd`/`save_slots_menu.gd`; `3d/physics_engine="GodotPhysics3D"`). Every substitution requires exactly 1 occurrence.
+6. `godot --headless --path work/port --import` (4.7.2): 6 s, only duplicate-UID warnings (they already existed).
+7. `godot --headless --path work/port --export-pack "Switch pack" out/PokemonBattleAdvanced.pck`: exit 0, 24 s, 0 errors; 352 MB, magic `GDPC`, format 4, engine 4.7.2, 23 256 files. Scripts compiled to `.gdc` (no parse error); no `res://addons/` entry. Preset in `work/port/export_presets.cfg` (Linux platform only for packing; ETC2/ASTC, no S3TC/BPTC).
+8. `.nro`: in the container, `nacptool --create "Pokemon Battle Advanced" ... 0.6.2a` and `elf2nro build/release ... --icon --nacp --romfsdir` (romfs with `applet_splash.rgba.z`). Header `HOMEBREW`/`NRO0`; 91 692 312 B. Separate `.nro` + `.pck` mode (not fused).
 
-## Desvios do plano
-- O exportador do bavvtm (GDExtension Linux x86_64) **não foi compilado nem usado**; o `.pck` saiu do Godot 4.7.2 do macOS e o `.nro` foi montado com `elf2nro`/`nacptool` do devkitPro (caminho B do PLAN.md). É o mesmo que o exportador faz, passo a passo, mas não é o fluxo oficial da base.
-- Uma recuperação do GDRE terminou incompleta sem erro na primeira tentativa (causa não diagnosticada, possivelmente pressão de memória durante o `docker build`); repeti e saiu completa (553/553 scripts).
+## Deviations from the plan
+- The bavvtm exporter (Linux x86_64 GDExtension) **was not compiled or used**; the `.pck` came from the macOS Godot 4.7.2 and the `.nro` was assembled with devkitPro's `elf2nro`/`nacptool` (path B of PLAN.md). It is what the exporter does, step by step, but it is not the base's official flow.
+- One GDRE recovery ended incomplete without an error on the first attempt (cause not diagnosed, possibly memory pressure during the `docker build`); I repeated it and it came out complete (553/553 scripts).
 
-## Não testado
-Nada rodou em Switch real nem em emulador. Não verificados: boot, renderização Vulkan/NVK, texturas ETC2/ASTC, `OS.get_name() == "Switch"`, mapeamento A/B, carregamento do `.pck` pelo nome-base, tamanho de RAM, desempenho sem Jolt.
+## Not tested
+Nothing ran on a real Switch or an emulator. Not verified: boot, Vulkan/NVK rendering, ETC2/ASTC textures, `OS.get_name() == "Switch"`, A/B mapping, loading the `.pck` by base name, RAM size, performance without Jolt.
 
-# Fase 3: forwarder NSP (2026-12-01) — bloqueada
+# Phase 3: NSP forwarder (2026-12-01) — blocked
 
-Resultado: **nenhum `.nsp` foi gerado**. Nenhum venv foi criado e nada foi instalado.
+Result: **no `.nsp` was generated**. No venv was created and nothing was installed.
 
-## O que o README do NTON (rlaphoenix/NTON, GPL-3.0, último push 2026-10-24) exige
-- `prod.keys` do próprio console (extraídas com Lockpick_RCM). Procuradas em `~/.switch/prod.keys`, no diretório atual ou no diretório de instalação do NTON. Esta máquina não tem esse arquivo registrado no projeto, e a busca por chaves está fora do escopo da tarefa.
-- Binários empacotados só para Windows: `hacbrewpack.exe`, `hptnacp.exe`, `nstool.exe`. Esta máquina é macOS arm64; o NTON não roda aqui sem Wine ou Windows.
-- Firmware 12.0.0 ou mais novo no console.
-- O caminho do NRO é gravado no forwarder no momento da geração (`--sdmc "/switch/PokemonBattleAdvanced/PokemonBattleAdvanced.nro"`). Mover o `.nro` depois quebra o forwarder.
-- Título, publisher, versão e ícone saem do NRO ou de `--name`, `--publisher`, `--version`, `--icon`. O Title ID é sorteado e checado contra `game_title_ids.json`; `--id` fixa um valor.
-- O NSP gerado tem assinatura inválida. Para instalar e abrir no console é preciso sigpatches/sys-patch no Atmosphere. O README do NTON avisa de risco de banimento para qualquer forwarder NRO→NSP.
+## What the NTON README (rlaphoenix/NTON, GPL-3.0, last push 2026-10-24) requires
+- The console's own `prod.keys` (extracted with Lockpick_RCM). Looked up in the tool's default user keys folder, in the current directory or in the NTON install directory. This machine has no such file registered in the project, and searching for keys is outside the scope of the task.
+- Binaries packaged only for Windows: `hacbrewpack.exe`, `hptnacp.exe`, `nstool.exe`. This machine is macOS arm64; NTON does not run here without Wine or Windows.
+- Firmware 12.0.0 or newer on the console.
+- The NRO path is written into the forwarder at generation time (`--sdmc "/switch/PokemonBattleAdvanced/PokemonBattleAdvanced.nro"`). Moving the `.nro` afterwards breaks the forwarder.
+- Title, publisher, version and icon come from the NRO or from `--name`, `--publisher`, `--version`, `--icon`. The Title ID is drawn at random and checked against `game_title_ids.json`; `--id` sets a fixed value.
+- The generated NSP has an invalid signature. Installing and opening it on the console requires sigpatches/sys-patch on Atmosphere. The NTON README warns of a ban risk for any NRO→NSP forwarder.
 
-## Alternativas (só descritas, não executadas)
-1. `TooTallNate/switch-nsp-forwarder`: gera o forwarder no próprio Switch, a partir do `.nro` no SD, sem chaves no PC.
-2. `nsp-forwarder.n8.io`: versão web; exigiria navegador e envio de dados a um serviço externo.
-3. NTON no Windows ou sob Wine, com `prod.keys` fornecidas pelo dono.
-4. Não gerar NSP: abrir o `.nro` pelo hbmenu em modo título (segurar R), como já descrito em `dist/README.md`.
+## Alternatives (only described, not executed)
+1. `TooTallNate/switch-nsp-forwarder`: generates the forwarder on the Switch itself, from the `.nro` on the SD, with no keys on the PC.
+2. `nsp-forwarder.n8.io`: web version; it would require a browser and sending data to an external service.
+3. NTON on Windows or under Wine, with `prod.keys` provided by the owner.
+4. Not generating an NSP: open the `.nro` from hbmenu in title mode (hold R), as already described in `dist/README.md`.
 
-## Não testado
-Nada desta fase foi executado: sem geração, sem validação de PFS0, sem instalação em console.
+## Not tested
+Nothing in this phase was executed: no generation, no PFS0 validation, no installation on the console.
 
-# Fase 3b: forwarder gerado no próprio Switch (2026-12-01)
+# Phase 3b: forwarder generated on the Switch itself (2026-12-01)
 
-Decisão do dono: sem `prod.keys` no Mac, o NSP é gerado no console com `TooTallNate/switch-nsp-forwarder` (substitui o NTON da fase 3).
+Owner's decision: with no `prod.keys` on the Mac, the NSP is generated on the console with `TooTallNate/switch-nsp-forwarder` (replaces phase 3's NTON).
 
-## Baixado
-`dist/tools/nsp-forwarder.nro`, release 0.0.8, por `curl` (sem navegador). Pasta nova e vazia. O `.nsp` da mesma release **não** foi baixado. O arquivo não foi executado no Mac.
+## Downloaded
+`dist/tools/nsp-forwarder.nro`, release 0.0.8, with `curl` (no browser). New, empty folder. The `.nsp` from the same release was **not** downloaded. The file was not executed on the Mac.
 
-| Item | Valor |
+| Item | Value |
 | --- | --- |
-| Tamanho | 11 585 582 B (igual ao da API de releases) |
-| sha256 | `c668d6cf665ec8f38faf6288d7767df2ca3796bb0502ac25a5ae20eeecd4bdb5` (igual ao `digest` da API) |
-| Cabeçalho | bytes 0x10–0x13 = `NRO0`, `HOMEBREW` em 0x08 |
+| Size | 11 585 582 B (same as in the releases API) |
+| sha256 | `c668d6cf665ec8f38faf6288d7767df2ca3796bb0502ac25a5ae20eeecd4bdb5` (same as the API `digest`) |
+| Header | bytes 0x10–0x13 = `NRO0`, `HOMEBREW` at 0x08 |
 
-## O que o código mostra (tag 0.0.8: `src/`, `package.json`, `CHANGELOG.md`)
-- App JS (nx.js, React) com licença MIT; ele roda no console como NRO e gera o NSP com `hacbrewpack` compilado para WASM (`romfs/hacbrewpack.wasm`).
-- Só abre em modo título: se `Switch.appletType()` não é `Application`, mostra "Applet Mode" e pede relançar com R.
-- Lista os `.nro` de `sdmc:/switch/` e de uma subpasta abaixo (`nroIterator`, `recursive` só um nível). A tecla X abre um seletor de arquivos a partir de `sdmc:/`.
-- Nome, autor e versão vêm do NACP do NRO (`Switch.Application`); o ícone é redimensionado para 256x256 JPEG abaixo de 0x20000 B.
-- Title ID: SHA-256 de `caminho + argumentos`, `0x0100000000000000 | (hash64 & 0x00FFFFFFFFFFF000)` (mesma regra do sphaira). Não consulta lista de colisões, ao contrário do NTON.
-- O caminho do NRO é um campo editável gravado no forwarder.
-- Chaves: lê `sdmc:/switch/prod.keys`; se não existe, deriva `header_key` pelo serviço `spl:mig` do console (`src/prod-keys.ts`) e usa um `key_area_key_application_00` fixo. Só mostra o erro `"prod.keys" File Not Found` se as duas vias falharem.
-- Saída: **X** instala o NSP via `installNsp(..., NcmStorageId.SdCard)`; **Y** grava `<nome> [<TitleID>].nsp` na raiz do SD. A tela "Success" sai com **+**.
-- Não há código de desinstalação. Não há código que instale ou verifique sigpatches. Não há firmware mínimo declarado.
+## What the code shows (tag 0.0.8: `src/`, `package.json`, `CHANGELOG.md`)
+- JS app (nx.js, React) under the MIT license; it runs on the console as an NRO and generates the NSP with `hacbrewpack` compiled to WASM (`romfs/hacbrewpack.wasm`).
+- It only opens in title mode: if `Switch.appletType()` is not `Application`, it shows "Applet Mode" and asks to relaunch with R.
+- Lists the `.nro` files in `sdmc:/switch/` and one subfolder below it (`nroIterator`, `recursive` only one level). The X button opens a file picker starting at `sdmc:/`.
+- Name, author and version come from the NRO's NACP (`Switch.Application`); the icon is resized to a 256x256 JPEG under 0x20000 B.
+- Title ID: SHA-256 of `path + arguments`, `0x0100000000000000 | (hash64 & 0x00FFFFFFFFFFF000)` (same rule as sphaira). Unlike NTON, it does not check a collision list.
+- The NRO path is an editable field written into the forwarder.
+- Keys: reads `sdmc:/switch/prod.keys`; if it does not exist, derives `header_key` through the console's `spl:mig` service (`src/prod-keys.ts`) and uses a fixed `key_area_key_application_00`. It only shows the error `"prod.keys" File Not Found` if both paths fail.
+- Output: **X** installs the NSP via `installNsp(..., NcmStorageId.SdCard)`; **Y** writes `<name> [<TitleID>].nsp` to the SD root. The "Success" screen exits with **+**.
+- There is no uninstall code. There is no code that installs or checks sigpatches. No minimum firmware is declared.
 
-## Suposições (não confirmadas pelo código)
-- A derivação por `spl:mig` funciona em Atmosphere/firmware do dono.
-- A instalação e a abertura do NSP não assinado exigem sigpatches ou sys-patch (afirmado pelo README do NTON para NSPs desse tipo).
-- Firmware 12.0.0+ como referência (vem do README do NTON, não desta ferramenta).
-- Caminhos de menu do HOME para apagar o título.
+## Assumptions (not confirmed by the code)
+- Derivation through `spl:mig` works on the owner's Atmosphere/firmware.
+- Installing and opening the unsigned NSP requires sigpatches or sys-patch (stated by the NTON README for NSPs of this kind).
+- Firmware 12.0.0+ as a reference (it comes from the NTON README, not from this tool).
+- HOME menu paths to delete the title.
 
-## Alterações
-- `dist/README.md`: seção "Gerar e instalar o NSP no Switch (opcional)", com passos, tabela de hash, requisitos e desinstalação.
-- `dist/tools/nsp-forwarder.nro`: ignorado pelo git (`*.nro` no `.gitignore`).
+## Changes
+- `dist/README.md`: section "Gerar e instalar o NSP no Switch (opcional)", with steps, hash table, requirements and uninstall.
+- `dist/tools/nsp-forwarder.nro`: ignored by git (`*.nro` in `.gitignore`).
 
-## Não testado
-Nada rodou em Switch real: não foi testado abrir a ferramenta, a derivação de chaves, a geração, a instalação, o ícone, nem o jogo pelo forwarder. Validado só: tamanho, sha256 e cabeçalho do `.nro` baixado, e a leitura do código-fonte.
+## Not tested
+Nothing ran on a real Switch: opening the tool, key derivation, generation, installation, the icon and the game through the forwarder were not tested. Validated only: size, sha256 and header of the downloaded `.nro`, and reading the source code.
 
 
-# Fase 6: v2 com a correção das texturas (2026-12-01)
+# Phase 6: v2 with the texture fix (2026-12-01)
 
-Entrega em `dist/v2/PokemonBattleAdvanced/`. `dist/PokemonBattleAdvanced/` (v1) não foi alterado (sha256 do `.pck` v1 conferido igual ao do README).
+Delivery in `dist/v2/PokemonBattleAdvanced/`. `dist/PokemonBattleAdvanced/` (v1) was not changed (sha256 of the v1 `.pck` checked equal to the README's).
 
-## Passos e saídas
-1. `cp -cR work/port work/port-v2` (clone APFS). `python3 -I tools/apply_v2.py work/port-v2`: C1, C2, C3 e `[DBG]` (ver `docs/CHANGES.md`, seção v2). `work/port` ficou com o mesmo md5 em `props.gd`.
-2. `godot --headless --path work/port-v2 --import` (4.7.2): 14 s, saída 0, 0 erros (avisos de UID duplicado que já existiam). 244 `.s3tc.ctex` e 244 `.etc2.ctex` gerados.
-3. `godot --headless --path work/port-v2 --export-pack "Switch pack" work/out-v2/PokemonBattleAdvanced.pck`: 24 s, saída 0, 0 erros, 23 748 entradas, magic `GDPC`.
-4. `.nro`: **reutilizado da v1**, sem refazer. O template (`build/release`) não mudou, e a instrumentação e as correções são só GDScript e dados dentro do `.pck`. sha256 `9c19c38f…01d2`, 91 692 312 B.
-5. `cp` dos dois arquivos para `dist/v2/PokemonBattleAdvanced/`. `.pck`: 594 435 560 B, sha256 `74271495b6d080fad8197498ebc0a029616cc5b62feabfbdd4fe930bf547b21e`.
+## Steps and outputs
+1. `cp -cR work/port work/port-v2` (APFS clone). `python3 -I tools/apply_v2.py work/port-v2`: C1, C2, C3 and `[DBG]` (see `docs/CHANGES.md`, section v2). `work/port` kept the same md5 in `props.gd`.
+2. `godot --headless --path work/port-v2 --import` (4.7.2): 14 s, exit 0, 0 errors (duplicate-UID warnings that already existed). 244 `.s3tc.ctex` and 244 `.etc2.ctex` generated.
+3. `godot --headless --path work/port-v2 --export-pack "Switch pack" work/out-v2/PokemonBattleAdvanced.pck`: 24 s, exit 0, 0 errors, 23 748 entries, magic `GDPC`.
+4. `.nro`: **reused from v1**, not rebuilt. The template (`build/release`) did not change, and the instrumentation and fixes are only GDScript and data inside the `.pck`. sha256 `9c19c38f…01d2`, 91 692 312 B.
+5. `cp` of both files to `dist/v2/PokemonBattleAdvanced/`. `.pck`: 594 435 560 B, sha256 `74271495b6d080fad8197498ebc0a029616cc5b62feabfbdd4fe930bf547b21e`.
 
-## Tamanho
-v1 352 431 288 B → v2 594 435 560 B (+242 004 272 B). Limite de arquivo no FAT32: 4 294 967 295 B; folga de 3 700 531 735 B (o `.pck` usa 13,8 % do limite).
+## Size
+v1 352 431 288 B → v2 594 435 560 B (+242 004 272 B). FAT32 file limit: 4 294 967 295 B; headroom of 3 700 531 735 B (the `.pck` uses 13,8 % of the limit).
 
-## Validação sem o console (tudo no macOS, com `HOME` apontando para pasta temporária para não tocar nos saves do app original; só leitura dos `.pck`)
+## Validation without the console (all on macOS, with `HOME` pointing at a scratch folder so the original app's saves are not touched; the `.pck` files are only read)
 
-**(a) `.import` de textura com arquivo de variante no pacote** (`tools/check_pck_imports.py`, caminho completo):
+**(a) Texture `.import` with a variant file in the pack** (`tools/check_pck_imports.py`, full path):
 
-| | texturas com `.ctex` indicado e presente | sem nenhum | variantes das 244 |
+| | textures with `.ctex` declared and present | with none | variants of the 244 |
 | --- | --- | --- | --- |
-| v1 | 8 520 de 8 764 | 244 | nenhuma |
-| v2 | **8 764 de 8 764** | 0 | 244 `s3tc` + 244 `etc2` |
+| v1 | 8 520 of 8 764 | 244 | none |
+| v2 | **8 764 of 8 764** | 0 | 244 `s3tc` + 244 `etc2` |
 
-O único `.import` sem `path` em ambas é `data/patrons.csv` (importador CSV; não é textura).
+The only `.import` without `path` in both is `data/patrons.csv` (CSV importer; not a texture).
 
-**(b) varredura H-C** (`tools/make_sweep_list.py` + `tools/sweep_resources.gd`, via `--main-pack`; carrega por caminho de origem cada `.png`, `.jpg`, `.glb`, `.tres`, `.tscn`, `.res`, `.gd`, mais cada arquivo de variante `.ctex` declarado; conta `null`, script que não compila e cena não instanciável):
+**(b) H-C sweep** (`tools/make_sweep_list.py` + `tools/sweep_resources.gd`, via `--main-pack`; loads by source path every `.png`, `.jpg`, `.glb`, `.tres`, `.tscn`, `.res`, `.gd`, plus every declared `.ctex` variant file; counts `null`, scripts that do not compile and scenes that cannot be instantiated):
 
-| | carregamentos | falhas | detalhe |
+| | loads | failures | detail |
 | --- | --- | --- | --- |
 | v1 | 19 494 | **590** | 338 `.glb`, 126 `.jpg`, 118 `.png`, 1 `.tres` (`cave_rock`), 7 `.gd` |
-| v2 | 19 984 | **4** | 4 `.gd` pré-existentes (labs e `demo_end_card`) |
+| v2 | 19 984 | **4** | 4 pre-existing `.gd` (labs and `demo_end_card`) |
 
-As 11 texturas do log do console, os 3 `.glb` (`pc`, `server1`, `town_sign`) e `cave_rock.tres` falham na v1 e carregam na v2. Os scripts `mewtwo_escape.gd`, `prop_model.gd` e `museum_fossil.gd` e a mensagem "Failed to compile depended scripts" deixam de falhar. O macOS reproduz a cascata do console na v1.
+The 11 textures from the console log, the 3 `.glb` (`pc`, `server1`, `town_sign`) and `cave_rock.tres` fail on v1 and load on v2. The scripts `mewtwo_escape.gd`, `prop_model.gd` and `museum_fossil.gd` and the message "Failed to compile depended scripts" stop failing. macOS reproduces the console's cascade on v1.
 
-**(c) recurso ausente** (`tools/test_missing_model.gd`, chama `Props.place`):
-- v1: `Cannot call method 'instantiate' on a null value` para o modelo inexistente e para o `town_sign` real; `place` devolve `null`.
-- v2: modelo inexistente devolve um `Node3D` vazio, com `ERROR: props: model failed to load, using empty placeholder: <caminho>` e `[props] MISSING model <caminho>`; segunda chamada repete o log (o `null` não ficou no cache); `town_sign` carrega (1 malha, 3 filhos no pai); o processo termina normalmente.
-- Limite do teste: o Godot do macOS é um build de editor e trata a chamada em `null` como erro de script. A queda do processo (Data Abort em `PackedScene::instantiate`) é do template release do Switch e só o console reproduz.
+**(c) missing resource** (`tools/test_missing_model.gd`, calls `Props.place`):
+- v1: `Cannot call method 'instantiate' on a null value` for the nonexistent model and for the real `town_sign`; `place` returns `null`.
+- v2: a nonexistent model returns an empty `Node3D`, with `ERROR: props: model failed to load, using empty placeholder: <path>` and `[props] MISSING model <path>`; a second call repeats the log (the `null` was not cached); `town_sign` loads (1 mesh, 3 children in the parent); the process exits normally.
+- Test limit: the macOS Godot is an editor build and treats the call on `null` as a script error. The process crash (Data Abort in `PackedScene::instantiate`) belongs to the Switch release template and only the console reproduces it.
 
-## Não testado (só o console confirma)
-Que o jogo passa da tela de título e que as 244 texturas aparecem; quais variantes o NVK reporta (`[DBG] boot …` mostra); o tempo do boot e dos autoloads no console (`[DBG] autoload loaded …`); que o crash em `PackedScene::instantiate` não volta por outro caminho com `load()` nulo (os pontos de `instantiate` listados como não alterados em `docs/CHANGES.md`); RAM com os 242 MB a mais no pacote.
+## Not tested (only the console confirms)
+That the game gets past the title screen and that the 244 textures appear; which variants NVK reports (`[DBG] boot …` shows it); boot and autoload time on the console (`[DBG] autoload loaded …`); that the crash in `PackedScene::instantiate` does not come back through another path with a null `load()` (the `instantiate` call sites listed as unchanged in `docs/CHANGES.md`); RAM with the extra 242 MB in the pack.
 
 
-# Fase 8: v3-diag (2026-12-01)
+# Phase 8: v3-diag (2026-12-01)
 
-Só o `.pck` muda (instrumentação `DbgTick`, flag `no_prewarm`, logs de cena); `.nro` reutilizado (sha256 `9c19c38f…01d2`). `.pck` 594 440 136 B, sha256 `0b484fa03a85d4de262b2cdec255fe849b58689240c8ed2378d1e2651f62113f`, em `dist/v3-diag/PokemonBattleAdvanced/`. Geração: `tools/apply_v3.py` sobre cópia de `work/port-v2`. Detalhes, verificação e roteiro de teste: `docs/DEBUG-DEVICE-LOST.md`, seção 9.
+Only the `.pck` changes (`DbgTick` instrumentation, `no_prewarm` flag, scene logs); `.nro` reused (sha256 `9c19c38f…01d2`). `.pck` 594 440 136 B, sha256 `0b484fa03a85d4de262b2cdec255fe849b58689240c8ed2378d1e2651f62113f`, in `dist/v3-diag/PokemonBattleAdvanced/`. Generated by `tools/apply_v3.py` on a copy of `work/port-v2`. Details, verification and test script: `docs/DEBUG-DEVICE-LOST.md`, section 9.

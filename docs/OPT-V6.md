@@ -1,106 +1,106 @@
-# OPT-V6: otimização v6 e telemetria v6.1 (batalha, custos fixos, boot, ruído de log)
+# OPT-V6: v6 optimization and v6.1 telemetry (battle, fixed costs, boot, log noise)
 
-O v6.1 (abaixo, "Telemetria v6.1") regenerou os dois `.pck`; os hashes desta tabela são os do v6.1. Os hashes do v6 sem telemetria (mobile `3f88e68b…`, compat `3fb47044…`) não valem mais.
+v6.1 (below, "v6.1 telemetry") regenerated both `.pck` files; the hashes in this table are the v6.1 ones. The hashes of v6 without telemetry (mobile `3f88e68b…`, compat `3fb47044…`) are no longer valid.
 
-Gerado em 2026-12-01 sobre `work/port-v5-diag` por `tools/apply_v6.py` (`python3 -I tools/apply_v6.py <pasta> [--compat]`). Diff: `work/v6.diff`. O `.nro` é o mesmo do v4/v5 (sha256 `9c19c38f…01d2`). Não escrevi no SD. Sem commit.
+Generated on 2026-12-01 over `work/port-v5-diag` by `tools/apply_v6.py` (`python3 -I tools/apply_v6.py <folder> [--compat]`). Diff: `work/v6.diff`. The `.nro` is the same as v4/v5 (sha256 `9c19c38f…01d2`). I did not write to the SD. No commit.
 
-Marcas: [FATO] medido; [FONTE] citado; [HIPÓTESE] só o console decide.
+Tags: [FACT] measured; [SOURCE] cited; [HYPOTHESIS] only the console decides.
 
-## Entregas
+## Deliverables
 
-| Pasta | `.pck` (B) | sha256 |
+| Folder | `.pck` (B) | sha256 |
 |---|---|---|
 | `dist/v6-mobile/PokemonBattleAdvanced/` | 594 468 916 | `447582e5a29e8ce1ac95937e27805fb7453494432057bab117e20c517e5a4a1a` |
 | `dist/v6-compat/PokemonBattleAdvanced/` | 594 468 996 | `d57a4eba61bd1b6e1ba61ef549d40b65bca4df3bb9f169ba96886cecdd3ea631` |
 
-`v6-compat` difere só em `renderer/rendering_method="gl_compatibility"`. Mantenha `data/vulkan` entre versões (cache de pipelines do Vulkan; no compat o cache é outro e o boot pode ser frio de novo).
+`v6-compat` differs only in `renderer/rendering_method="gl_compatibility"`. Keep `data/vulkan` between versions (Vulkan pipeline cache; on compat the cache is different and the boot may be cold again).
 
-## Frente 1: batalha
+## Front 1: battle
 
-[FATO, Mac, harness com batalha selvagem forçada] os travamentos da batalha coincidem com "Shader cache miss" na primeira vez que cada efeito aparece. O zoo de golpes no boot (`Vfx.warm_all_moves`, atrás da barra de carregamento, 10% a 60%) reduziu os misses após o início da batalha de 13 para 4 e o frame máximo de ~244–283 ms para ~90–103 ms. Restam cargas síncronas de áudio e texturas PMD; não as converti para `load_threaded_request` nem medi o número exato. [HIPÓTESE] o console segue o mesmo padrão; o 18 s do `process_ms_max` pode ter outra parte (RAM/GPU) que isso não cobre.
-Toggle: `data/no_move_zoo` pula o zoo. Linha de log: `[DBG6] move zoo moves=N took_ms=` e `[DBG6] prewarm move zoo done`. O boot fica mais longo (tempo do zoo no console desconhecido).
+[FACT, Mac, harness with a forced wild battle] the battle stutters coincide with "Shader cache miss" the first time each effect appears. The move zoo at boot (`Vfx.warm_all_moves`, behind the loading bar, 10% to 60%) cut the misses after the battle start from 13 to 4 and the max frame from ~244–283 ms to ~90–103 ms. Synchronous audio and PMD texture loads remain; I did not convert them to `load_threaded_request` nor measure the exact number. [HYPOTHESIS] the console follows the same pattern; the 18 s of `process_ms_max` may have another part (RAM/GPU) that this does not cover.
+Toggle: `data/no_move_zoo` skips the zoo. Log line: `[DBG6] move zoo moves=N took_ms=` and `[DBG6] prewarm move zoo done`. The boot gets longer (zoo time on the console unknown).
 
-## Frente 2: Compatibility
+## Front 2: Compatibility
 
-[FONTE] README do bavvtm/godot-platform-switch: Compatibility funciona de saída. [FATO] símbolos GLES3 no `.nro`. [FATO] o jogo roda no Mac com `--rendering-method gl_compatibility`, com avisos de SSIL e fog volumétrico (não suportados). Sem suporte no compat: SSAO, SSIL, SSR, fog volumétrico, auto exposure; glow e `adjustment` já são condicionados por `rd` em `settings.gd`. Beat Banger usa Compatibility a 1280x720 [FONTE]. Ganho de fps no console: [HIPÓTESE]. `.pck` compat exportado e varrido; `.nro` não precisa mudar.
+[SOURCE] bavvtm/godot-platform-switch README: Compatibility works out of the box. [FACT] GLES3 symbols in the `.nro`. [FACT] the game runs on the Mac with `--rendering-method gl_compatibility`, with SSIL and volumetric fog warnings (not supported). Not supported on compat: SSAO, SSIL, SSR, volumetric fog, auto exposure; glow and `adjustment` are already conditioned on `rd` in `settings.gd`. Beat Banger uses Compatibility at 1280x720 [SOURCE]. Fps gain on the console: [HYPOTHESIS]. Compat `.pck` exported and swept; the `.nro` does not need to change.
 
-## Frente 3: cortes de custo fixo
+## Front 3: fixed-cost cuts
 
-Detecção: `OS.get_name()=="Switch"` ou o arquivo `data/switch_cuts` (força no PC). [HIPÓTESE] o nome do SO no template ser "Switch"; o log `[DBG6] cuts switch_like= os=` mostra o valor real. Padrão ligado no Switch; para desligar um corte crie `data/no_<corte>`; `data/cut_all_off` desliga todos.
+Detection: `OS.get_name()=="Switch"` or the file `data/switch_cuts` (forces it on PC). [HYPOTHESIS] the OS name in the template is "Switch"; the log `[DBG6] cuts switch_like= os=` shows the real value. On by default on the Switch; to turn a cut off create `data/no_<cut>`; `data/cut_all_off` turns all of them off.
 
-| Corte | Efeito |
+| Cut | Effect |
 |---|---|
-| `cut_env` | SSAO/SSIL/SSR/glow/fog volumétrico/DOF/auto exposure desligados |
-| `cut_omni_shadow` | sombras de OmniLight3D/SpotLight3D desligadas |
-| `cut_minimap` | minimapa de 20 Hz para 5 Hz |
-| `cut_water` | reflexos de água processados a cada 3 quadros |
+| `cut_env` | SSAO/SSIL/SSR/glow/volumetric fog/DOF/auto exposure off |
+| `cut_omni_shadow` | OmniLight3D/SpotLight3D shadows off |
+| `cut_minimap` | minimap from 20 Hz to 5 Hz |
+| `cut_water` | water reflections processed every 3 frames |
 | `cut_fps` | `Engine.max_fps=60` + vsync |
-| `cut_scale` | escala 3D 0,75 (máx. 720 de altura) independente da qualidade |
-| `cut_msaa` | MSAA e TAA desligados |
-| `cut_zoo_shadow` | zoo do boot sem variantes de sombra |
-| `cut_vis_range` | **desligado por padrão**; crie `data/cut_vis_range` para ligar: props sem alcance próprio somem além de 70 m |
+| `cut_scale` | 3D scale 0,75 (max. 720 height) regardless of quality |
+| `cut_msaa` | MSAA and TAA off |
+| `cut_zoo_shadow` | boot zoo without shadow variants |
+| `cut_vis_range` | **off by default**; create `data/cut_vis_range` to turn it on: props without their own range disappear beyond 70 m |
 
-## Frente 5: ruído de log
+## Front 5: log noise
 
-- Salvamento: se o `rename` falha (FAT32), remove o destino e repete; se falhar de novo, copia. Mesmo no upload diário.
-- "missing path mask" virou aviso, não erro.
-- Retries de analytics: já tinham timeout de 20 s e backoff; não alterei.
+- Saving: if `rename` fails (FAT32), it removes the destination and retries; if it fails again, it copies. Same in the daily upload.
+- "missing path mask" became a warning, not an error.
+- Analytics retries: already had a 20 s timeout and backoff; I did not change them.
 
-## O que testar no console
+## What to test on the console
 
-1. Boot com o `v6-mobile`, sem arquivos em `data/`: leia `[DBG6] cuts` (os= e switch_like=) e o tempo do zoo.
-2. Overworld 2 min: compare `fps_avg` e `frame_ms_avg` (`[DBG5]`) com o v5-diag (~15 fps).
-3. Batalha contra o rival: `process_ms_max` e quando o `[battle] start` termina.
-4. Se o ganho for pequeno, repita com `data/cut_all_off` para isolar, depois `data/cut_vis_range`.
-5. `v6-compat`: o jogo abre? fps? Se não abrir, volte ao mobile.
+1. Boot with `v6-mobile`, no files in `data/`: read `[DBG6] cuts` (os= and switch_like=) and the zoo time.
+2. Overworld 2 min: compare `fps_avg` and `frame_ms_avg` (`[DBG5]`) with v5-diag (~15 fps).
+3. Battle against the rival: `process_ms_max` and when `[battle] start` finishes.
+4. If the gain is small, repeat with `data/cut_all_off` to isolate, then `data/cut_vis_range`.
+5. `v6-compat`: does the game open? fps? If it does not open, go back to mobile.
 
-## Verificação feita (Mac)
+## Verification done (Mac)
 
-- [FATO] `apply_v6.py` aplicou todos os trechos com ocorrência única nas duas variantes; import saída 0; `--export-pack` saída 0 e sem ERROR no log.
-- [FATO] `tools/sweep_resources.gd`: 19 985 itens, 4 falhas (as mesmas do v5), nas duas variantes. Logs `work/sweep/sweep-v6-*.log`.
-- [FATO] `check_pck_imports.py`: 1 não resolvido (`data/patrons.csv`), igual ao v5.
-- [FATO] execução no Mac com `data/switch_cuts`: linha `[DBG6] cuts` sai, 0 SCRIPT ERROR; repetido com o `.pck` final de `dist/v6-mobile`, com `cut_zoo_shadow` na linha.
+- [FACT] `apply_v6.py` applied all snippets with a single occurrence in both variants; import exit 0; `--export-pack` exit 0 and no ERROR in the log.
+- [FACT] `tools/sweep_resources.gd`: 19 985 items, 4 failures (the same as v5), in both variants. Logs `work/sweep/sweep-v6-*.log`.
+- [FACT] `check_pck_imports.py`: 1 unresolved (`data/patrons.csv`), same as v5.
+- [FACT] run on the Mac with `data/switch_cuts`: the `[DBG6] cuts` line comes out, 0 SCRIPT ERROR; repeated with the final `.pck` from `dist/v6-mobile`, with `cut_zoo_shadow` on the line.
 
-Não verificado: nada rodou no Switch; o loading bar do zoo não foi visto; o salvamento com rename em FAT32 real; ganho de fps de cada corte.
+Not verified: nothing ran on the Switch; the zoo loading bar was not seen; saving with rename on real FAT32; fps gain of each cut.
 
-## Telemetria v6.1 (`tools/apply_v61.py`, autoload `scripts/dbg_v6.gd`)
+## v6.1 telemetry (`tools/apply_v61.py`, autoload `scripts/dbg_v6.gd`)
 
-Ativa no Switch (o `DbgTick` já liga por `OS.get_name()=="Switch"`) ou com `--dbg-tick`/`data/dbg_v6`; `data/no_dbg_v6` desliga. Diff: `work/v61.diff` (v6 → v6.1) e `work/v6.diff` (v5-diag → v6.1 completo). Uma rodada (boot, overworld, interior, batalha) basta: leia só **`data/summary_v6.txt`**.
+Active on the Switch (`DbgTick` already turns on by `OS.get_name()=="Switch"`) or with `--dbg-tick`/`data/dbg_v6`; `data/no_dbg_v6` turns it off. Diff: `work/v61.diff` (v6 → v6.1) and `work/v6.diff` (v5-diag → full v6.1). One round (boot, overworld, interior, battle) is enough: read only **`data/summary_v6.txt`**.
 
-### Como ler o resumo (`data/summary_v6.txt`, reescrito a cada 30 s, no fim de cada batalha, no fim do A/B e no fechamento)
+### How to read the summary (`data/summary_v6.txt`, rewritten every 30 s, at the end of each battle, at the end of the A/B and on close)
 
-1. Cabeçalho: `variante` (mobile ou compat, do projeto) e `renderer_real` (o que o motor usa); se divergirem, o `.pck` não é o que você pensa. `os=` deve ser `Switch` e `switch_like=true`; senão os cortes não ligam sozinhos.
-2. `cortes:` lista `ON/off` de cada corte. `video:` mostra `escala3d` (esperado 0,75), `render=` WxH, `max_fps`, `vsync`, `msaa`, física.
-3. `-- boot`: tempo de cada fase (`prepare_shared`, `shader_zoo` com nº de shaders, `move_zoo` com nº de golpes, `preload_scenes`, `prewarm_total`) e `cache_inicio/cache_fim` (bytes de `user://vulkan`, ou `shader_cache`; `ausente` se não existe). Fim muito maior que o início = o boot encheu o cache; igual = cache já quente.
-4. `-- cenas`: por menu, overworld, interior e batalha: `fps_avg`, `fps_min_1s` (pior janela de 1 s), `ms_p50/p95/max`, `process_ms`/`physics_ms` médios, `draws`, `prims`, `nodes`, tempo na cena. Use `ms_p95` e `fps_min_1s` para travadas, `process_ms` x `draws` para saber se o custo é CPU ou desenho. Em seguida os primeiros 10 s de cada entrada em cena.
-5. `-- batalhas`: por batalha, `total_ms`, `pronta=true/false`, os passos com ms desde o início (`start`, `arena_ready`, `first_frame`, `wild_appeared`, `leads_chosen`, `assets_warm_begin/done`, `ready_input`), `cargas_sincronas` (nº e ms de `load()` durante a batalha), por tipo (audio, textura, outros) e as 10 maiores. `pronta=false` ou sem `ready_input` = a batalha não terminou de carregar; o maior intervalo entre dois passos mostra onde parou. Em batalha em andamento a seção "em andamento" traz o último passo.
-6. `-- picos > 200 ms`: cada pico com cena e último passo da batalha.
-7. `-- A/B` (só com `data/ab_cuts`): fps de cada corte ligado e desligado, 10 s por fase mais 2 s de acomodação, ordem alternada por corte; `ganho` = on − off. Fique parado no overworld. `cut_env` e `cut_msaa` em qualidade 0 não mostram ganho porque já estão desligados nela. Não inclui `cut_fps` nem `cut_zoo_shadow`. Ao sair do overworld o A/B pausa e desfaz o override.
-8. `-- memoria`: `textura/buffer/video_mem_b`, `recursos`, `orfaos`, `objetos`, `static_b`, `os_memory_info`; valor e pico. `invalido(estouro…)` ou `0` = monitor não confiável neste driver.
-9. `-- erros e avisos`: contagem por tipo (script, shader, missing, error, warning) e as 5 primeiras mensagens de cada. O tipo `missing` conta também mensagens que já estão em outro tipo.
-10. Última linha: custo do próprio resumo em µs por quadro.
+1. Header: `variante` (mobile or compat, from the project) and `renderer_real` (what the engine uses); if they differ, the `.pck` is not what you think. `os=` should be `Switch` and `switch_like=true`; otherwise the cuts do not turn on by themselves.
+2. `cortes:` lists `ON/off` for each cut. `video:` shows `escala3d` (expected 0,75), `render=` WxH, `max_fps`, `vsync`, `msaa`, physics.
+3. `-- boot`: time of each phase (`prepare_shared`, `shader_zoo` with the number of shaders, `move_zoo` with the number of moves, `preload_scenes`, `prewarm_total`) and `cache_inicio/cache_fim` (bytes of `user://vulkan`, or `shader_cache`; `ausente` if it does not exist). End much larger than start = the boot filled the cache; equal = cache already warm.
+4. `-- cenas`: for menu, overworld, interior and battle: `fps_avg`, `fps_min_1s` (worst 1 s window), `ms_p50/p95/max`, average `process_ms`/`physics_ms`, `draws`, `prims`, `nodes`, time in the scene. Use `ms_p95` and `fps_min_1s` for stutters, `process_ms` x `draws` to know whether the cost is CPU or drawing. Then the first 10 s of each scene entry.
+5. `-- batalhas`: per battle, `total_ms`, `pronta=true/false`, the steps with ms since the start (`start`, `arena_ready`, `first_frame`, `wild_appeared`, `leads_chosen`, `assets_warm_begin/done`, `ready_input`), `cargas_sincronas` (number and ms of `load()` during the battle), by type (audio, texture, other) and the 10 largest. `pronta=false` or no `ready_input` = the battle did not finish loading; the largest gap between two steps shows where it stopped. In a battle in progress the "em andamento" section has the last step.
+6. `-- picos > 200 ms`: each spike with the scene and the last battle step.
+7. `-- A/B` (only with `data/ab_cuts`): fps of each cut on and off, 10 s per phase plus 2 s of settling, alternating order per cut; `ganho` = on − off. Stand still in the overworld. `cut_env` and `cut_msaa` at quality 0 show no gain because they are already off there. Does not include `cut_fps` or `cut_zoo_shadow`. On leaving the overworld the A/B pauses and undoes the override.
+8. `-- memoria`: `textura/buffer/video_mem_b`, `recursos`, `orfaos`, `objetos`, `static_b`, `os_memory_info`; value and peak. `invalido(estouro…)` or `0` = monitor not reliable on this driver.
+9. `-- erros e avisos`: count by type (script, shader, missing, error, warning) and the first 5 messages of each. The `missing` type also counts messages already in another type.
+10. Last line: cost of the summary itself in µs per frame.
 
-### Linhas `[DBG6]` no `dbg_v3.log`
+### `[DBG6]` lines in `dbg_v3.log`
 
-`v61 boot`, `boot phase`, `boot cache_start/cache_end`, `scene leave/enter`, `scene sample10s`, `battle step=… ms=`, `battle end`, `battle slow secs=` (batalha sem ficar pronta após 10 s, repete a cada 10 s até 5 vezes, com último passo, nós, draws, cargas), `spike` (quadro > 200 ms, no máximo 1 linha/s com contagem de suprimidos), `ab cut=<nome> on|off fps=`. Nenhuma linha por quadro.
+`v61 boot`, `boot phase`, `boot cache_start/cache_end`, `scene leave/enter`, `scene sample10s`, `battle step=… ms=`, `battle end`, `battle slow secs=` (battle not ready after 10 s, repeats every 10 s up to 5 times, with the last step, nodes, draws, loads), `spike` (frame > 200 ms, at most 1 line/s with a count of suppressed ones), `ab cut=<name> on|off fps=`. No per-frame line.
 
-### Rotação do log
+### Log rotation
 
-`dbg_v3.log` guarda o início (512 KB) e depois a linha `[DBG6] log: teto…`; o resto vai para `dbg_v3_tail.log` (768 KB), que ao encher vira `dbg_v3_tail_prev.log`. Total máximo ~2 MB. Cada linha dá flush. O resumo é escrito inteiro em memória antes de abrir o arquivo.
+`dbg_v3.log` keeps the start (512 KB) and then the line `[DBG6] log: teto…`; the rest goes to `dbg_v3_tail.log` (768 KB), which when full becomes `dbg_v3_tail_prev.log`. Maximum total ~2 MB. Each line is flushed. The summary is written entirely in memory before opening the file.
 
-### Também mudou
+### Also changed
 
-- `Settings.cut()` guarda o resultado em cache (antes lia o SD a cada chamada, no caminho quente do minimapa e da água).
-- Sombras de luzes são tratadas um quadro depois de a luz entrar na árvore, depois do script que a configurou.
-- `load()` em `battle`, `vfx`, `pokemon_sprites`, `async_assets` e `audio` (17 chamadas) passa por `DbgV6.tload`, que mede e repassa para `ResourceLoader.load`. `preload()` e `load()` de outros scripts não são contados.
+- `Settings.cut()` caches the result (before it read the SD on every call, in the hot path of the minimap and the water).
+- Light shadows are handled one frame after the light enters the tree, after the script that configured it.
+- `load()` in `battle`, `vfx`, `pokemon_sprites`, `async_assets` and `audio` (17 calls) goes through `DbgV6.tload`, which measures and forwards to `ResourceLoader.load`. `preload()` and `load()` in other scripts are not counted.
 
-### Verificação do v6.1 (Mac)
+### v6.1 verification (Mac)
 
-- [FATO] Export saída 0, sem ERROR, nas duas variantes; sweep 19 985 itens com as mesmas 4 falhas; `check_pck_imports.py` com 1 não resolvido (`data/patrons.csv`).
-- [FATO] Harness com `--prewarm` e batalha forçada (Squirtle Lv5 contra selvagem): saíram `boot phase` (shader_zoo 52 shaders, move_zoo 216 golpes), `battle step=` até `ready_input` em ~3,6 s, `battle end` com 13 a 17 cargas síncronas só de áudio (≤ 16 ms no total), `scene sample10s`, `spike` e o `summary_v6.txt` completo.
-- [FATO] A/B no overworld (flags `ab_cuts` e `switch_cuts`) concluiu os 6 cortes. No Mac o jogo roda travado em 60 fps pelo vsync, então os ganhos saíram dentro de ±2 fps (ruído); o A/B só mede de verdade no console.
-- [FATO] Rotação: 30 000 linhas de 110 B geraram `dbg_v3.log` 524 KB, `tail_prev` 786 KB e `tail` 598 KB (total ~1,9 MB), mantendo o início e as últimas linhas.
-- [FATO] Overhead: o resumo mede o próprio custo em 19,6 µs por quadro (cerca de 0,2% de um quadro de 8 ms). Frame médio do harness (`[MB]`) com telemetria 7,66 ms e com `no_dbg_v6` 8,27 ms, uma rodada de cada: a diferença está dentro do ruído do Mac, não prova custo. No console o custo da CPU é maior (razão ~12, [HIPÓTESE]), então o custo por quadro seria ~0,25 ms.
-- [FATO] O `.pck` final de `dist/v6-mobile` abre no Mac em headless e grava `summary_v6.txt` no fechamento (0 SCRIPT ERROR).
+- [FACT] Export exit 0, no ERROR, in both variants; sweep 19 985 items with the same 4 failures; `check_pck_imports.py` with 1 unresolved (`data/patrons.csv`).
+- [FACT] Harness with `--prewarm` and a forced battle (Squirtle Lv5 against a wild one): out came `boot phase` (shader_zoo 52 shaders, move_zoo 216 moves), `battle step=` up to `ready_input` in ~3.6 s, `battle end` with 13 to 17 synchronous loads, audio only (≤ 16 ms in total), `scene sample10s`, `spike` and the full `summary_v6.txt`.
+- [FACT] A/B in the overworld (flags `ab_cuts` and `switch_cuts`) completed the 6 cuts. On the Mac the game runs locked at 60 fps by vsync, so the gains came out within ±2 fps (noise); the A/B only measures for real on the console.
+- [FACT] Rotation: 30 000 lines of 110 B produced `dbg_v3.log` 524 KB, `tail_prev` 786 KB and `tail` 598 KB (total ~1.9 MB), keeping the start and the last lines.
+- [FACT] Overhead: the summary measures its own cost at 19.6 µs per frame (about 0.2% of an 8 ms frame). Average harness frame (`[MB]`) with telemetry 7.66 ms and with `no_dbg_v6` 8.27 ms, one round each: the difference is within Mac noise and does not prove a cost. On the console the CPU cost is higher (ratio ~12, [HYPOTHESIS]), so the per-frame cost would be ~0.25 ms.
+- [FACT] The final `.pck` from `dist/v6-mobile` opens on the Mac headless and writes `summary_v6.txt` on close (0 SCRIPT ERROR).
 
-Não verificado: nada rodou no Switch (`OS.get_name()` real, `user://vulkan` no SD, monitores de memória de textura/buffer/vídeo, escrita do resumo no fechamento forçado); o `.pck` compat não foi executado; a batalha forçada usou o projeto de medição (mesmos scripts, mais o harness), não o `.pck` de entrega; os 2160 erros de RenderingDevice do Mac (`All attachments unused`) já existiam no v5 com prewarm, não investiguei a causa; `battle slow` não foi disparado no Mac porque a batalha ficou pronta em 3,6 s.
+Not verified: nothing ran on the Switch (real `OS.get_name()`, `user://vulkan` on the SD, texture/buffer/video memory monitors, writing the summary on a forced close); the compat `.pck` was not run; the forced battle used the measurement project (same scripts, plus the harness), not the delivery `.pck`; the Mac's 2160 RenderingDevice errors (`All attachments unused`) already existed in v5 with prewarm, I did not investigate the cause; `battle slow` was not triggered on the Mac because the battle was ready in 3.6 s.

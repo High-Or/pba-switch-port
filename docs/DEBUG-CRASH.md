@@ -1,47 +1,47 @@
-# Diagnóstico: crash e falhas de textura no Switch (fase 5, 2026-12-01)
+# Diagnosis: crash and texture failures on the Switch (phase 5, 2026-12-01)
 
-Fonte da evidência (somente leitura, copiada do SD do dono): `work/evidence-2026-12-01/logs.txt` (127 linhas, última em 768,749 s) e `crash.log` (relatório do Atmosphère). Nada foi testado por mim no console. Nenhum build novo foi gerado; `dist/` e o SD não foram alterados.
+Source of the evidence (read-only, copied from the owner's SD): `work/evidence-2026-12-01/logs.txt` (127 lines, the last at 768,749 s) and `crash.log` (Atmosphère report). Nothing was tested by me on the console. No new build was generated; `dist/` and the SD were not changed.
 
-Legenda: **[FATO]** foi verificado em arquivo ou ferramenta nesta fase. **[HIPÓTESE]** é inferência com teste mínimo associado.
+Legend: **[FACT]** was verified in a file or tool in this phase. **[HYPOTHESIS]** is an inference with an associated minimal test.
 
-## 1. Resumo
+## 1. Summary
 
-| # | Achado | Estado |
+| # | Finding | State |
 |---|--------|--------|
-| 1 | O crash é uma chamada a `PackedScene::instantiate()` com `this == nullptr`. | FATO (função e instrução); causa de nível de script: HIPÓTESE de alta confiança |
-| 2 | 244 texturas têm `.import` só com `path.s3tc`. O `.pck` novo não contém o `.s3tc.ctex` de nenhuma delas. Sem variante, o caminho resolve vazio e dá "No loader found for resource: ". | FATO |
-| 3 | Essas texturas derrubam os `.glb`/`.tres` que as usam, e a cascata faz o autoload `settings.gd` não compilar. | FATO (cadeia no log) |
-| 4 | O crash vem de `Props._scene(path).instantiate()` quando `load()` devolve `null` por causa do item 2. | HIPÓTESE de alta confiança (ordem dos eventos no log; sem timestamp no relatório de crash) |
-| 5 | O intervalo 0,98 → 35,85 s e o 0% de loading não têm causa provada. | HIPÓTESE (ver seção 5) |
+| 1 | The crash is a call to `PackedScene::instantiate()` with `this == nullptr`. | FACT (function and instruction); script-level cause: high-confidence HYPOTHESIS |
+| 2 | 244 textures have a `.import` with only `path.s3tc`. The new `.pck` does not contain the `.s3tc.ctex` of any of them. With no variant, the path resolves empty and gives "No loader found for resource: ". | FACT |
+| 3 | These textures bring down the `.glb`/`.tres` files that use them, and the cascade makes the `settings.gd` autoload fail to compile. | FACT (chain in the log) |
+| 4 | The crash comes from `Props._scene(path).instantiate()` when `load()` returns `null` because of item 2. | High-confidence HYPOTHESIS (order of events in the log; no timestamp in the crash report) |
+| 5 | The 0.98 → 35.85 s gap and the 0% loading have no proven cause. | HYPOTHESIS (see section 5) |
 
-## 2. Crash simbolizado
+## 2. Symbolized crash
 
-### 2.1 Identificação do binário [FATO]
+### 2.1 Identifying the binary [FACT]
 
-- ELF: `/work/bav/build/godot/bin/godot.switch.template_release.arm64` (volume `pba-work`; a cópia `/work/bav/build/release` é o mesmo arquivo).
-- Build-id do ELF: `1a52fb27f27764791a26c99d2955753def08ccfb` (`readelf -n`). O Module Id do `crash.log` é `1A52FB27F277…`. Os dois coincidem.
-- ELF PIE ligado em vaddr 0. Os offsets `godot.switch.template_release + 0x…` do relatório valem direto como endereços do ELF, sem subtrair base.
+- ELF: `/work/bav/build/godot/bin/godot.switch.template_release.arm64` (volume `pba-work`; the copy `/work/bav/build/release` is the same file).
+- ELF build-id: `1a52fb27f27764791a26c99d2955753def08ccfb` (`readelf -n`). The Module Id in `crash.log` is `1A52FB27F277…`. The two match.
+- PIE ELF linked at vaddr 0. The report's `godot.switch.template_release + 0x…` offsets are valid directly as ELF addresses, with no base to subtract.
 
-### 2.2 Por que o `addr2line` não resolve [FATO]
+### 2.2 Why `addr2line` does not resolve [FACT]
 
-O ELF do template é *stripped* (sem `.symtab`, sem `.debug_*`). `aarch64-none-elf-addr2line -f -C -e <elf> <addr>` devolveu `?? ??:0` para todos os 23 endereços da pilha. Os `.o` em `bin/obj/**/*.switch.template_release.arm64.o` têm símbolos. A simbolização foi feita assim:
+The template ELF is *stripped* (no `.symtab`, no `.debug_*`). `aarch64-none-elf-addr2line -f -C -e <elf> <addr>` returned `?? ??:0` for all 23 stack addresses. The `.o` files in `bin/obj/**/*.switch.template_release.arm64.o` have symbols. The symbolization was done like this:
 
-1. Desmontei o ELF em volta do PC (`objdump -d --start-address=0x1e1e5b0 …`).
-2. Busquei os bytes do prólogo da função em todos os 1971 `.o`. Houve um único acerto: `scene/resources/packed_scene.switch.template_release.arm64.o`.
-3. Desmontei esse `.o` com `objdump -d -C` e localizei a função cujo `ldr x0, [x0, #352]` fica em +0x14 do início.
+1. I disassembled the ELF around the PC (`objdump -d --start-address=0x1e1e5b0 …`).
+2. I searched for the function prologue bytes in all 1971 `.o` files. There was a single hit: `scene/resources/packed_scene.switch.template_release.arm64.o`.
+3. I disassembled that `.o` with `objdump -d -C` and found the function whose `ldr x0, [x0, #352]` sits at +0x14 from the start.
 
-### 2.3 Frame 0: função, arquivo e linha [FATO]
+### 2.3 Frame 0: function, file and line [FACT]
 
-| Campo | Valor |
+| Field | Value |
 |-------|-------|
 | PC | `+0x1e1e634` |
-| Início da função | `+0x1e1e620`; o PC está em +0x14 |
-| Função | `PackedScene::instantiate(PackedScene::GenEditState) const` |
-| Arquivo | `scene/resources/packed_scene.cpp:2507` (início da função) |
-| Instrução | `ldr x0, [x0, #352]` com `x0 == 0` |
-| Registradores | X0 = X1 = 0; endereço de falha 0x160 = 352 |
+| Function start | `+0x1e1e620`; the PC is at +0x14 |
+| Function | `PackedScene::instantiate(PackedScene::GenEditState) const` |
+| File | `scene/resources/packed_scene.cpp:2507` (function start) |
+| Instruction | `ldr x0, [x0, #352]` with `x0 == 0` |
+| Registers | X0 = X1 = 0; fault address 0x160 = 352 |
 
-O prólogo é `stp x29,x30,[sp,#-64]!; mov x29,sp; stp x19,x20,[sp,#16]; cbnz w1 …; mov x20,x0; ldr x0,[x0,#352]`. O `cbnz w1` é o teste `p_edit_state != GEN_EDIT_STATE_DISABLED` (X1 = 0, então segue). O `ldr` lê o membro `state` (`Ref<SceneState>`, deslocamento 352) a partir de `this`:
+The prologue is `stp x29,x30,[sp,#-64]!; mov x29,sp; stp x19,x20,[sp,#16]; cbnz w1 …; mov x20,x0; ldr x0,[x0,#352]`. The `cbnz w1` is the test `p_edit_state != GEN_EDIT_STATE_DISABLED` (X1 = 0, so it continues). The `ldr` reads the `state` member (`Ref<SceneState>`, offset 352) from `this`:
 
 ```cpp
 Node *PackedScene::instantiate(GenEditState p_edit_state) const {
@@ -49,127 +49,129 @@ Node *PackedScene::instantiate(GenEditState p_edit_state) const {
     Node *s = state->instantiate((SceneState::GenEditState)p_edit_state);
 ```
 
-Como `this` é nulo, a leitura do membro cai no endereço 0x160. O Atmosphère mostra isso como Data Abort em `Address: 0x160`.
+Since `this` is null, the member read lands at address 0x160. Atmosphère shows this as a Data Abort at `Address: 0x160`.
 
-Descartei as outras funções de `PackedScene` com `ldr x0,[x0,#352]` (`can_instantiate`, `get_state`, `pack`, `reset_state` e outras): só `instantiate` tem o prólogo e o deslocamento do PC.
+I ruled out the other `PackedScene` functions with `ldr x0,[x0,#352]` (`can_instantiate`, `get_state`, `pack`, `reset_state` and others): only `instantiate` has the prologue and the PC offset.
 
-### 2.4 Frame 1 (LR `+0x1e0796c`) [FATO parcial]
+### 2.4 Frame 1 (LR `+0x1e0796c`) [FACT, partial]
 
-A instrução antes do LR é `blr x20` em `+0x1e07968`, uma chamada indireta por ponteiro de função. É o padrão de um `MethodBind` (`ptrcall`/`validated_call`) chamando um método nativo. O trecho ao redor do LR fica no código de chamada de método e não tem símbolo no ELF stripped. Os frames seguintes (`+0x5e67c0`, `+0x4d226c`, `+0x2dbb6b0`, …) não foram resolvidos individualmente. Não afirmo o nome deles.
+The instruction before the LR is `blr x20` at `+0x1e07968`, an indirect call through a function pointer. That is the pattern of a `MethodBind` (`ptrcall`/`validated_call`) calling a native method. The code around the LR is in the method-call code and has no symbol in the stripped ELF. The following frames (`+0x5e67c0`, `+0x4d226c`, `+0x2dbb6b0`, …) were not resolved individually. I do not claim their names.
 
-### 2.5 O que se conclui e o que falta [FATO + HIPÓTESE]
+### 2.5 What can be concluded and what is missing [FACT + HYPOTHESIS]
 
-- FATO: um método nativo foi chamado por `MethodBind` sobre um `PackedScene` nulo. O Godot não passou por nenhuma checagem de null antes do `instantiate`.
-- HIPÓTESE (alta): o chamador é GDScript em `scripts/world/props.gd:385`, `_scene(model_path(...)).instantiate()`. `_scene()` (`props.gd:116-121`) faz `_scenes[path] = load(path)` e devolve `null` quando o `load` falha. Pela hipótese, no template *release* a chamada de método nativo sobre `null` segue direto para o `MethodBind` e o processo cai; em debug o GDScript costuma avisar "Cannot call method on a null value". Não li o código do VM nesta fase para confirmar essa diferença; o teste H-A cobre.
-- Evidência de ordem: o último trecho do log (768,583 a 768,749 s) é o `load` falhando de `res://assets/models/pallet_kit/town_sign.glb`. O `town_sign` é colocado por `Props.place` (`scripts/world/sign_post.gd:52`) na `pallet_town.tscn`. O crash.log não tem timestamp, então a correlação é só por ordem. Isso não prova o alvo; o teste da seção 7 (H-A) prova.
+- FACT: a native method was called through `MethodBind` on a null `PackedScene`. Godot did not go through any null check before `instantiate`.
+- HYPOTHESIS (high): the caller is GDScript in `scripts/world/props.gd:385`, `_scene(model_path(...)).instantiate()`. `_scene()` (`props.gd:116-121`) does `_scenes[path] = load(path)` and returns `null` when the `load` fails. Under this hypothesis, in the *release* template a native method call on `null` goes straight to the `MethodBind` and the process crashes; in debug, GDScript usually warns "Cannot call method on a null value". I did not read the VM code in this phase to confirm that difference; test H-A covers it.
+- Order evidence: the last part of the log (768,583 to 768,749 s) is the failing `load` of `res://assets/models/pallet_kit/town_sign.glb`. The `town_sign` is placed by `Props.place` (`scripts/world/sign_post.gd:52`) in `pallet_town.tscn`. The crash.log has no timestamp, so the correlation is only by order. This does not prove the target; the test in section 7 (H-A) does.
 
-## 3. Texturas sem loader
+## 3. Textures with no loader
 
-### 3.1 Mecanismo [FATO]
+### 3.1 Mechanism [FACT]
 
-A mensagem é `No loader found for resource:  (expected type: CompressedTexture2D)` com o **caminho vazio** (`core/io/resource_loader.cpp:332`). O `ResourceFormatImporter` lê o `.import` e escolhe `path` ou `path.<variante>` entre as variantes que o dispositivo suporta (`s3tc`, `etc2`, `astc`). Sem chave aplicável, o caminho resolvido é vazio e nenhum loader aceita. As variantes vêm de `RenderingServer::has_os_feature`, que consulta `texture_is_format_supported_for_usage` do driver (`servers/rendering/renderer_rd/storage_rd/utilities.cpp:274-287`).
+The message is `No loader found for resource:  (expected type: CompressedTexture2D)` with an **empty path** (`core/io/resource_loader.cpp:332`). `ResourceFormatImporter` reads the `.import` and chooses `path` or `path.<variante>` among the variants the device supports (`s3tc`, `etc2`, `astc`). With no applicable key, the resolved path is empty and no loader accepts it. The variants come from `RenderingServer::has_os_feature`, which queries the driver's `texture_is_format_supported_for_usage` (`servers/rendering/renderer_rd/storage_rd/utilities.cpp:274-287`).
 
-### 3.2 Os arquivos [FATO]
+### 3.2 The files [FACT]
 
-No projeto recuperado (`work/port`), contei os `.import` fora de `.godot/`:
+In the recovered project (`work/port`), I counted the `.import` files outside `.godot/`:
 
-- 10 496 `.import` no total.
-- 245 sem a chave `path=`. Um é `data/patrons.csv.import` (importador CSV, sem textura). Os outros **244** têm somente `path.s3tc="res://.godot/imported/<nome>.s3tc.ctex"`, com `compress/mode=2` (VRAM). Nenhum `.import` do projeto tem `path.etc2` nem `path.astc`.
-- Os 244 arquivos-fonte (`.png`/`.jpg`) existem em `work/port`, e os 244 `.s3tc.ctex` existem em `work/port/.godot/imported`.
+- 10 496 `.import` in total.
+- 245 without the `path=` key. One is `data/patrons.csv.import` (CSV importer, no texture). The other **244** have only `path.s3tc="res://.godot/imported/<nome>.s3tc.ctex"`, with `compress/mode=2` (VRAM). No `.import` in the project has `path.etc2` or `path.astc`.
+- The 244 source files (`.png`/`.jpg`) exist in `work/port`, and the 244 `.s3tc.ctex` exist in `work/port/.godot/imported`.
 
-Comparação entre os `.pck` (lista dos 244 contra o índice de cada um):
+Comparison between the `.pck` files (the list of 244 against each one's index):
 
-| Pacote | Entradas | Com `.import` | Com `.s3tc.ctex` | Com `.remap` |
+| Pack | Entries | With `.import` | With `.s3tc.ctex` | With `.remap` |
 |--------|----------|---------------|------------------|--------------|
 | Original (`work/src/PokemonBattleAdvanced.pck`) | 23 572 | 244 | 244 | 0 |
-| Novo (`dist/…/PokemonBattleAdvanced.pck`) | 23 256 | 244 | **0** | 0 |
+| New (`dist/…/PokemonBattleAdvanced.pck`) | 23 256 | 244 | **0** | 0 |
 
-A diferença de 316 entradas entre os pacotes inclui esses 244 `.s3tc.ctex`. Nota: uma contagem auxiliar de `.ctex` "não s3tc" deu 52 nos dois pacotes; vem de nomes-base repetidos em pastas diferentes e não foi usada como evidência.
+The 316-entry difference between the packs includes these 244 `.s3tc.ctex`. Note: an auxiliary count of "non-s3tc" `.ctex` gave 52 in both packs; it comes from base names repeated in different folders and was not used as evidence.
 
-Causa [FATO]: `export_presets.cfg` tem `texture_format/s3tc_bptc=false` e `etc2_astc=true`. O exportador só copia as variantes habilitadas. Para esses 244 a variante etc2/astc nunca foi gerada, porque o `.import` herdado do jogo original só conhecia `s3tc` (o original foi exportado para desktop). O resultado é um `.import` sem `.ctex` utilizável no pck novo.
+Cause [FACT]: `export_presets.cfg` has `texture_format/s3tc_bptc=false` and `etc2_astc=true`. The exporter only copies the enabled variants. For these 244 the etc2/astc variant was never generated, because the `.import` inherited from the original game only knew `s3tc` (the original was exported for desktop). The result is a `.import` with no usable `.ctex` in the new pck.
 
-### 3.3 Por que "~10" e não 244 [FATO + HIPÓTESE]
+### 3.3 Why "~10" and not 244 [FACT + HYPOTHESIS]
 
-- FATO: o log lista 11 texturas distintas com falha (`pc_idr_pc01/02`, `pc_h_kage`, `server1_machin0_12`, `server1_machin01a`, `rock_face_03_{diff,rough,nor_gl,ao}_1k`, `town_sign_town_sign_0_optimized`). As 11 estão entre os 244.
-- HIPÓTESE: as outras 233 ainda não foram carregadas até 768 s (carga sob demanda). As ~8,7 mil texturas que carregam têm `path=` simples.
+- FACT: the log lists 11 distinct failing textures (`pc_idr_pc01/02`, `pc_h_kage`, `server1_machin0_12`, `server1_machin01a`, `rock_face_03_{diff,rough,nor_gl,ao}_1k`, `town_sign_town_sign_0_optimized`). All 11 are among the 244.
+- HYPOTHESIS: the other 233 had not been loaded yet by 768 s (on-demand loading). The ~8.7 thousand textures that do load have a plain `path=`.
 
-### 3.4 Não é perda no GDRE [FATO]
+### 3.4 It is not a GDRE loss [FACT]
 
-Os 244 `.import` e os 244 `.s3tc.ctex` estão no projeto recuperado e no pck original. O pck novo perdeu só os `.ctex`, por causa da seleção de variantes do exportador. As três falhas do GDRE (3 recursos) não incluem esses arquivos; não verifiquei quais são as três além disso.
+The 244 `.import` and the 244 `.s3tc.ctex` are in the recovered project and in the original pck. The new pck lost only the `.ctex` files, because of the exporter's variant selection. The three GDRE failures (3 resources) do not include these files; I did not verify which three they are beyond that.
 
-### 3.5 O que o Switch reporta [HIPÓTESE]
+### 3.5 What the Switch reports [HYPOTHESIS]
 
-O `logs.txt` não imprime `OS.has_feature("s3tc"/"etc2"/"astc")`. A falha acontece **independente** do resultado: no pck novo não há `.ctex` nem para `s3tc`, nem para `etc2/astc`. O que falta saber é se o NVK/GM20B aceita BC (`s3tc`) ou ETC2/ASTC, para escolher o conserto (seção 6). Maxwell tem BC por hardware, o que torna `s3tc` provável. É um palpite e não substitui o teste H-B.
+`logs.txt` does not print `OS.has_feature("s3tc"/"etc2"/"astc")`. The failure happens **regardless** of the result: in the new pck there is no `.ctex` for either `s3tc` or `etc2/astc`. What remains to know is whether NVK/GM20B accepts BC (`s3tc`) or ETC2/ASTC, to choose the fix (section 6). Maxwell has BC in hardware, which makes `s3tc` likely. That is a guess and does not replace test H-B.
 
-## 4. O que a cascata de scripts mostra [FATO]
+## 4. What the script cascade shows [FACT]
 
-Entre 57,7 e 69,4 s o log mostra:
+Between 57.7 and 69.4 s the log shows:
 
-1. Textura sem loader → o `.glb`/`.tres` que a referencia falha ("Can't load dependency", "Failed loading resource").
-2. O `preload` desses recursos falha em `scripts/story/mewtwo_escape.gd:9-10` (`pc.glb`, `server1.glb`) e `scripts/interiors/prop_model.gd:14` (`cave_rock.tres`, que usa `rock_face_03_*`).
-3. "Failed to compile depended scripts" se propaga por `story.gd`, `spike_route.gd`, `debug.gd`, `game_state.gd`, `game.gd`, `safari_game.gd`, `safari_fight.gd`, `battle.gd`, `vfx_beam.gd`, `vfx.gd`, `herd.gd`, `wild_nameplate.gd`, `creature.gd`, `combatant.gd` e chega a `settings.gd` (69,394 s).
+1. Texture with no loader → the `.glb`/`.tres` that references it fails ("Can't load dependency", "Failed loading resource").
+2. The `preload` of those resources fails in `scripts/story/mewtwo_escape.gd:9-10` (`pc.glb`, `server1.glb`) and `scripts/interiors/prop_model.gd:14` (`cave_rock.tres`, which uses `rock_face_03_*`).
+3. "Failed to compile depended scripts" propagates through `story.gd`, `spike_route.gd`, `debug.gd`, `game_state.gd`, `game.gd`, `safari_game.gd`, `safari_fight.gd`, `battle.gd`, `vfx_beam.gd`, `vfx.gd`, `herd.gd`, `wild_nameplate.gd`, `creature.gd`, `combatant.gd` and reaches `settings.gd` (69,394 s).
 4. `ERROR: Failed to load script "res://scripts/settings.gd" with error "Compilation failed"` (69,441 s).
 
-`settings.gd` não tem `preload` próprio. Ele falha por depender de outros scripts, e o autoload `Settings` é o primeiro da lista em `project.godot`. Logo, o conserto das texturas deve consertar a compilação dele. Isso é inferência da cadeia do log; o teste H-C confirma.
+`settings.gd` has no `preload` of its own. It fails because it depends on other scripts, and the `Settings` autoload is the first in the list in `project.godot`. So fixing the textures should fix its compilation. This is an inference from the log chain; test H-C confirms it.
 
-## 5. Loading em 0% e o intervalo 0,98 → 35,85 s
+## 5. Loading at 0% and the 0.98 → 35.85 s gap
 
-### 5.1 Fato
+### 5.1 Fact
 
-- Linha de 0,976 s: Vulkan inicializado (`Forward+`, NVK GM20B). A próxima linha é `[35.851]` vazia. Não há log entre elas. O primeiro erro de textura é só em 57,739 s.
-- Os autoloads rodam antes da cena principal. O primeiro erro de compilação aparece em 58 s; o autoload `Settings` falha em 69 s. Depois dele há linhas de analytics (78 s), `[save]` (633 s), `[transitions]` (678 s) e o erro do `town_sign` (768 s).
-- `PkLoading` e `Prewarm` são usados pela cena de título (`front_end.gd`). Autoloads do Godot rodam antes da cena principal, então eles não podem aparecer antes do fim dos autoloads. Quando exatamente o `PkLoading` aparece não foi verificado nos logs (não há linha de Prewarm no `logs.txt`).
+- Line at 0,976 s: Vulkan initialized (`Forward+`, NVK GM20B). The next line is an empty `[35.851]`. There is no log between them. The first texture error is only at 57,739 s.
+- The autoloads run before the main scene. The first compile error appears at 58 s; the `Settings` autoload fails at 69 s. After it come analytics lines (78 s), `[save]` (633 s), `[transitions]` (678 s) and the `town_sign` error (768 s).
+- `PkLoading` and `Prewarm` are used by the title scene (`front_end.gd`). Godot's autoloads run before the main scene, so they cannot appear before the autoloads finish. When exactly `PkLoading` appears was not verified in the logs (there is no Prewarm line in `logs.txt`).
 
-### 5.2 Hipóteses ranqueadas
+### 5.2 Ranked hypotheses
 
-- **H-1 (alta): o tempo de 0,98 s até ~70 s é a fase de autoloads, que carrega `.glb`/`.tres` e compila a cadeia de scripts.** Nessa fase não existe `PkLoading` na tela, então o "0%" é o logo/boot estático. As falhas de textura (item 2) acrescentam o custo de procurar e falhar em ~21 scripts. Teste: ver H-C e o cronômetro por autoload na seção 7.
-- **H-2 (média): parte dos 35 s é compilação de pipelines Vulkan/shaders no primeiro uso.** O `[35.851]` vazio pode ser o fim dessa fase. Já estava no `docs/DEBUG-LOADING.md` (H1 e H2 daquele documento). Teste: cache de pipelines no segundo boot (rodar duas vezes e comparar `[sec.ms]` do mesmo ponto).
-- **H-3 (baixa): leitura lenta do `.pck` (~350 MB de dados; o diretório do índice começa no offset 350 108 032) no SD.** Teste: medir tempo de leitura sequencial do SD com a mesma partição.
+- **H-1 (high): the time from 0.98 s to ~70 s is the autoload phase, which loads `.glb`/`.tres` and compiles the script chain.** In this phase there is no `PkLoading` on screen, so the "0%" is the static logo/boot. The texture failures (item 2) add the cost of looking up and failing in ~21 scripts. Test: see H-C and the per-autoload timer in section 7.
+- **H-2 (medium): part of the 35 s is Vulkan pipeline/shader compilation on first use.** The empty `[35.851]` may be the end of that phase. It was already in `docs/DEBUG-LOADING.md` (H1 and H2 of that document). Test: pipeline cache on the second boot (run twice and compare `[sec.ms]` at the same point).
+- **H-3 (low): slow reading of the `.pck` (~350 MB of data; the index directory starts at offset 350 108 032) from the SD.** Test: measure the SD's sequential read time on the same partition.
 
-Não há prova de que o `settings.gd` "explica" o 0% sozinho. O que está provado é que ele falha durante uma fase longa do boot, e que essa falha é consequência das texturas.
+There is no proof that `settings.gd` alone "explains" the 0%. What is proven is that it fails during a long phase of the boot, and that this failure is a consequence of the textures.
 
-## 6. Correção mínima proposta (não executada)
+## 6. Proposed minimal fix (not executed)
 
-Uma das duas, em ordem de custo:
+One of the two, in order of cost:
 
-**C1 (menor, sem reimportar): habilitar as duas variantes no preset.** Em `work/port/export_presets.cfg`, mudar `texture_format/s3tc_bptc=false` para `true` e manter `etc2_astc=true`. O exportador passa a incluir os 244 `.s3tc.ctex` que já existem em `work/port/.godot/imported`. Só funciona se o NVK reportar `s3tc` (hipótese 3.5). Custo: o pck cresce pelo tamanho dos 244 `.ctex`. Reexportar o `.pck`.
+**C1 (smaller, no reimport): enable both variants in the preset.** In `work/port/export_presets.cfg`, change `texture_format/s3tc_bptc=false` to `true` and keep `etc2_astc=true`. The exporter then includes the 244 `.s3tc.ctex` that already exist in `work/port/.godot/imported`. It only works if NVK reports `s3tc` (hypothesis 3.5). Cost: the pck grows by the size of the 244 `.ctex`. Re-export the `.pck`.
 
-**C2 (robusto, independente do driver): gerar variantes etc2/astc para os 244.** Apagar os 244 `.import` (ou só as chaves `path.s3tc`/`dest_files`) para forçar a reimportação com `textures/vram_compression/import_etc2_astc=true` (já ligado em `project.godot:75`) e rodar `godot --headless --import` no projeto. Depois reexportar. Depende de o NVK reportar `etc2` ou `astc` (PLAN.md, risco 1).
+**C2 (robust, driver-independent): generate etc2/astc variants for the 244.** Delete the 244 `.import` files (or only the `path.s3tc`/`dest_files` keys) to force reimport with `textures/vram_compression/import_etc2_astc=true` (already on in `project.godot:75`) and run `godot --headless --import` on the project. Then re-export. It depends on NVK reporting `etc2` or `astc` (PLAN.md, risk 1).
 
-**C3 (defesa em profundidade, opcional):** em `props.gd`, checar `null` depois de `_scene(...)` e não guardar `null` no cache `_scenes`, para uma textura ausente deixar de derrubar o processo. Este é um remendo do sintoma e não substitui C1 ou C2.
+**C3 (defense in depth, optional):** in `props.gd`, check for `null` after `_scene(...)` and do not store `null` in the `_scenes` cache, so a missing texture no longer brings down the process. This patches the symptom and does not replace C1 or C2.
 
-## 7. Validação sem o console
+## 7. Validation without the console
 
-Todos os testes abaixo usam o Godot do macOS (`/opt/homebrew/bin/godot`) sobre uma **cópia nova** do projeto; nenhum toca `dist/` nem o SD.
+All the tests below use the macOS Godot (Homebrew `godot`) on a **fresh copy** of the project; none touches `dist/` or the SD.
 
-**H-A (crash por `instantiate` em `null`):** num projeto mínimo, `var s: PackedScene = load("res://nao_existe.glb"); s.instantiate()`. Esperado: erro "Cannot call method on a null value" no debug do macOS; no template release do Switch, o crash do item 2. Para provar o alvo certo no console sem build novo: reiniciar após aplicar C1 ou C2 e ver se o crash some e se `town_sign` carrega.
+**H-A (crash from `instantiate` on `null`):** in a minimal project, `var s: PackedScene = load("res://nao_existe.glb"); s.instantiate()`. Expected: the error "Cannot call method on a null value" in the macOS debug build; in the Switch release template, the crash from item 2. To prove the right target on the console without a new build: restart after applying C1 or C2 and see whether the crash disappears and whether `town_sign` loads.
 
-**H-B (que variantes o NVK reporta):** exigiria log no console (`OS.has_feature` para `s3tc`, `etc2`, `astc`). Não existe sem build novo. Alternativa sem console: aplicar C1 e C2 juntos (preset com as duas variantes habilitadas e `.import` com ambas as chaves) e ver o resultado, já que o engine escolhe a variante que o driver aceita.
+**H-B (which variants NVK reports):** it would require a log on the console (`OS.has_feature` for `s3tc`, `etc2`, `astc`). It does not exist without a new build. Alternative without the console: apply C1 and C2 together (preset with both variants enabled and a `.import` with both keys) and see the result, since the engine chooses the variant the driver accepts.
 
-**H-C (nenhum recurso falha ao carregar):** script de varredura para rodar `godot --headless --path <cópia> --script <varredura.gd>`. O script lista `ResourceLoader.list_directory` (ou percorre `DirAccess`) por todos os `.png`, `.jpg`, `.glb`, `.tres`, `.tscn`, `.res`, chama `ResourceLoader.load(path)` e imprime os caminhos com resultado `null`. Resultado esperado hoje: pelo menos os 11 do log (no macOS o `.import` com `path.s3tc` carrega normalmente, então a varredura precisa de `--import` com `import_etc2_astc` forçado ou de um `OS.has_feature` simulado via `--feature`/override). Critério de aceite: lista vazia após C1 ou C2.
+**H-C (no resource fails to load):** a sweep script to run with `godot --headless --path <cópia> --script <varredura.gd>`. The script lists `ResourceLoader.list_directory` (or walks `DirAccess`) for every `.png`, `.jpg`, `.glb`, `.tres`, `.tscn`, `.res`, calls `ResourceLoader.load(path)` and prints the paths whose result is `null`. Expected result today: at least the 11 from the log (on macOS a `.import` with `path.s3tc` loads normally, so the sweep needs `--import` with `import_etc2_astc` forced or an `OS.has_feature` simulated via `--feature`/override). Acceptance criterion: an empty list after C1 or C2.
 
-**Teste mais barato e determinístico (sem Godot):** verificar no pck exportado que cada `.import` de textura tem ao menos um `.ctex` do mesmo nome-base:
+**Cheapest and deterministic test (no Godot):** check in the exported pck that each texture `.import` has at least one `.ctex` with the same base name:
 
 ```sh
-python3 -I /tmp/pba-scratch/pckq.py <novo.pck> <lista_dos_244.txt>
+python3 -I pckq.py <novo.pck> <lista_dos_244.txt>
 ```
 
-Critério: `ctex_s3 + ctex_other >= 244` para C1 e `ctex_other >= 244` para C2. Hoje dá 0 e 52 (os 52 são colisão de nome, como explicado em 3.2). Para a verificação ser precisa, a próxima versão do script deve comparar o caminho completo do `.ctex` indicado em cada `.import`.
+(`pckq.py` was a scratch helper kept outside the repository.)
 
-## 8. O que ficou verificado e o que não
+Criterion: `ctex_s3 + ctex_other >= 244` for C1 and `ctex_other >= 244` for C2. Today it gives 0 and 52 (the 52 are name collisions, as explained in 3.2). For the check to be precise, the next version of the script should compare the full path of the `.ctex` declared in each `.import`.
 
-| Verificado | Não verificado |
+## 8. What was verified and what was not
+
+| Verified | Not verified |
 |-----------|----------------|
-| ELF e build-id | Frames 2 em diante da pilha (sem símbolos) |
-| Função do crash: `PackedScene::instantiate`, `this == nullptr` | Que o chamador seja `props.gd:385` (inferência por ordem no log) |
-| 244 `.import` só com `path.s3tc`; 244 `.s3tc.ctex` no pck original e 0 no novo | Quais variantes de VRAM o NVK reporta |
-| Cascata de falhas até `settings.gd` | O que consome os 35 s iniciais e se o 0% é só a fase de autoloads |
-| As 11 texturas do log estão entre as 244 | As 233 restantes (ainda não carregadas no log) |
-| | Qualquer teste em Switch real (nenhum foi feito) |
+| ELF and build-id | Stack frames 2 onward (no symbols) |
+| Crash function: `PackedScene::instantiate`, `this == nullptr` | That the caller is `props.gd:385` (inferred from the order in the log) |
+| 244 `.import` with only `path.s3tc`; 244 `.s3tc.ctex` in the original pck and 0 in the new one | Which VRAM variants NVK reports |
+| Failure cascade up to `settings.gd` | What consumes the initial 35 s and whether the 0% is only the autoload phase |
+| The 11 textures in the log are among the 244 | The remaining 233 (not yet loaded in the log) |
+| | Any test on a real Switch (none was done) |
 
-## 9. Atualização da fase 6 (correção aplicada na v2)
+## 9. Phase 6 update (fix applied in v2)
 
-- **FATO (macOS):** a varredura de recursos sobre o `.pck` da v1 reproduz a cascata do console: 590 falhas em 19 494 carregamentos (244 texturas, 338 `.glb`, 1 `.tres`, 7 scripts), incluindo as 11 texturas do log, `town_sign.glb` e `cave_rock.tres`. No `.pck` da v1, 244 `.import` de textura não têm nenhum `path.*` (o exportador removeu a chave da variante ausente), o que explica o caminho vazio.
-- **FATO (macOS):** `Props.place(..., "pallet_kit/town_sign", ...)` no `.pck` da v1 dá `Cannot call method 'instantiate' on a null value`. Isso confirma o caminho da hipótese 4 na camada de script (`props.gd`, `_scene()` devolve `null` e `place()` chama `instantiate()`). O Godot do macOS trata isso como erro de script; a queda do processo (Data Abort) continua só observada no template release do console.
-- **Aplicado em `dist/v2`:** C1 e C2 juntos (preset com `s3tc_bptc` e `etc2_astc`, e as 244 texturas reimportadas com variantes `s3tc` e `etc2`) e C3 (modelo ausente vira objeto vazio com log do caminho). Resultado no macOS: 4 falhas na varredura, todas em scripts de laboratório que já falhavam. Detalhes em `docs/BUILD.md` (fase 6) e `docs/CHANGES.md` (v2).
-- **Ainda hipótese, só o console confirma:** quais variantes o NVK reporta (o log da v2 imprime `[DBG] boot … s3tc=… etc2=… astc=… bptc=…`), o que consome o tempo de boot (linhas `[DBG] autoload loaded …`) e se o crash some.
+- **FACT (macOS):** the resource sweep over the v1 `.pck` reproduces the console's cascade: 590 failures in 19 494 loads (244 textures, 338 `.glb`, 1 `.tres`, 7 scripts), including the 11 textures from the log, `town_sign.glb` and `cave_rock.tres`. In the v1 `.pck`, 244 texture `.import` files have no `path.*` at all (the exporter removed the key of the missing variant), which explains the empty path.
+- **FACT (macOS):** `Props.place(..., "pallet_kit/town_sign", ...)` on the v1 `.pck` gives `Cannot call method 'instantiate' on a null value`. This confirms the path of hypothesis 4 at the script layer (`props.gd`, `_scene()` returns `null` and `place()` calls `instantiate()`). The macOS Godot treats this as a script error; the process crash (Data Abort) is still only observed in the console's release template.
+- **Applied in `dist/v2`:** C1 and C2 together (preset with `s3tc_bptc` and `etc2_astc`, and the 244 textures reimported with `s3tc` and `etc2` variants) and C3 (a missing model becomes an empty object with a log of the path). Result on macOS: 4 failures in the sweep, all in lab scripts that already failed. Details in `docs/BUILD.md` (phase 6) and `docs/CHANGES.md` (v2).
+- **Still a hypothesis, only the console confirms:** which variants NVK reports (the v2 log prints `[DBG] boot … s3tc=… etc2=… astc=… bptc=…`), what consumes the boot time (lines `[DBG] autoload loaded …`) and whether the crash disappears.

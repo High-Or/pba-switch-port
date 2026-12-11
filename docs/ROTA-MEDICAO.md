@@ -1,43 +1,43 @@
-# Rota de medição no Switch
+# Measurement route on the Switch
 
-Objetivo: duas rodadas do profiler (versão A e versão B) que cubram o mesmo trecho do jogo, para que `tools/compare_rounds.py` compare janela com janela. Sem a rota fixa, a v12 mediu uma rota e a v13 uma cidade, e os números não são A/B.
+Goal: two profiler rounds (version A and version B) that cover the same stretch of the game, so that `tools/compare_rounds.py` can compare window by window. Without the fixed route, v12 measured a route and v13 a city, and the numbers are not A/B.
 
-## Preparação
+## Preparation
 
-1. Mesmo cartão SD, mesmo save (mesmo slot, mesma posição de partida). Faça uma cópia do save antes da primeira rodada e restaure-a antes de cada rodada.
-2. Mesmos arquivos em `data/` (cortes `no_*` e opt-in) nas duas versões, salvo o corte que está sendo testado.
-3. Console no dock ou fora dele, igual nas duas rodadas. Sem outros apps abertos.
-4. Profiler ligado como nas rodadas anteriores (addon `profiler_export`, saída em `profiler-<hora>/`), com o log do nxlink gravando.
+1. Same SD card, same save (same slot, same starting position). Copy the save before the first round and restore it before each round.
+2. Same files in `data/` (`no_*` and opt-in cuts) in both versions, except the cut under test.
+3. Console docked or undocked, the same in both rounds. No other apps open.
+4. Profiler on as in earlier rounds (`profiler_export` addon, output in `profiler-<time>/`), with the nxlink log recording.
 
-## Rota (cerca de 4 minutos)
+## Route (about 4 minutes)
 
-| Passo | Ação | Duração |
+| Step | Action | Duration |
 |---|---|---|
-| 1 | Abrir o jogo, escolher **Continuar** no mesmo slot. Não tocar nos controles durante o loading. | até o controle aparecer |
-| 2 | Parado, sem mexer na câmera. | 30 s |
-| 3 | Andar pelo caminho fixo até a zona vizinha (por exemplo Pallet → Rota 1 → entrada de Viridian), sempre pelo mesmo trajeto. | até entrar na zona |
-| 4 | Parado na entrada da cidade. | 30 s |
-| 5 | Entrar no capim alto mais próximo até uma batalha selvagem. Usar sempre o primeiro golpe até a batalha acabar. Não capturar. | até voltar ao mapa |
-| 6 | Parado. | 20 s |
-| 7 | Sair do jogo sem salvar. Parar o profiler. | — |
+| 1 | Open the game, choose **Continue** on the same slot. Do not touch the controls during loading. | until control appears |
+| 2 | Stand still, without moving the camera. | 30 s |
+| 3 | Walk the fixed path to the neighboring zone (for example Pallet → Route 1 → Viridian entrance), always on the same path. | until entering the zone |
+| 4 | Stand still at the city entrance. | 30 s |
+| 5 | Enter the nearest tall grass until a wild battle. Always use the first move until the battle ends. Do not catch. | until back on the map |
+| 6 | Stand still. | 20 s |
+| 7 | Quit the game without saving. Stop the profiler. | — |
 
-Anote a hora de início, a versão e o arquivo do log de cada rodada.
+Write down the start time, the version and the log file of each round.
 
-## Comparar
+## Compare
 
 ```
 python3 -I tools/compare_rounds.py work/profiler-<A> work/profiler-<B> --labels vX,vY
 python3 -I tools/compare_rounds.py work/profiler-<A> work/profiler-<B> --labels vX,vY --align "player.gd _process"
 ```
 
-- A primeira linha mostra a duração de cada rodada. Com `--align`, t=0 é o primeiro quadro com o jogador no mapa, e o cabeçalho mostra quanto cada rodada levou até ali (boot e loading).
-- Tabela por janela: quadros gravados por segundo, `frame_ms` médio e p95, `script_ms`, `physics_ms`, nós e draw calls.
-- Top de funções: chamadas, total e ms por chamada, sem o número da linha (o número muda entre versões).
-- Acompanhadas: `--track` com substrings de "script função". O padrão inclui `Creature._physics_body`, `PkLoading._draw_ball`, `dbg_v6.gd tload`, `zone_streamer.gd _add_zone` e `world_builder.gd build`.
-- A saída é cortada em 160 linhas (`--max-lines`).
+- The first line shows the duration of each round. With `--align`, t=0 is the first frame with the player on the map, and the header shows how long each round took to get there (boot and loading).
+- Per-window table: recorded frames per second, average and p95 `frame_ms`, `script_ms`, `physics_ms`, nodes and draw calls.
+- Top functions: calls, total and ms per call, without the line number (the number changes between versions).
+- Tracked: `--track` with "script function" substrings. The default includes `Creature._physics_body`, `PkLoading._draw_ball`, `dbg_v6.gd tload`, `zone_streamer.gd _add_zone` and `world_builder.gd build`.
+- Output is cut at 160 lines (`--max-lines`).
 
-## Limites
+## Limits
 
-- O profiler grava só as funções mais caras de cada quadro (`max_funcs` em `meta.json`); a contagem de funções baratas é um piso.
-- Com `native_calls: false`, o tempo nativo (carregar recurso, `move_and_slide`, `instantiate`) aparece como self da função GDScript que chamou.
-- Uma rodada só não dá direção. Para afirmar ganho, rode duas vezes cada versão e confira se a diferença é maior que a variação entre as rodadas da mesma versão.
+- The profiler records only the costliest functions of each frame (`max_funcs` in `meta.json`); the count of cheap functions is a floor.
+- With `native_calls: false`, native time (resource load, `move_and_slide`, `instantiate`) shows up as self time of the calling GDScript function.
+- A single round gives no direction. To claim a gain, run each version twice and check that the difference is larger than the variation between rounds of the same version.

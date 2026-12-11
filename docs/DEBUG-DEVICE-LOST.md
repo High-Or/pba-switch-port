@@ -1,215 +1,215 @@
-# Diagnóstico: Vulkan device lost aos ~304 s na v2 (fase 7, 2026-12-01)
+# Diagnosis: Vulkan device lost at ~304 s on v2 (phase 7, 2026-12-01)
 
-Evidência (somente leitura): `work/evidence-2026-12-01-v2/{logs.txt,crash.log}`. Nenhum build novo, nada escrito no SD, nada testado por mim no console.
+Evidence (read only): `work/evidence-2026-12-01-v2/{logs.txt,crash.log}`. No new build, nothing written to the SD, nothing tested by me on the console.
 
-**[FATO]** foi verificado em arquivo, fonte ou desmontagem. **[HIPÓTESE]** é inferência com experimento mínimo.
+**[FACT]** was verified in a file, source or disassembly. **[HYPOTHESIS]** is an inference with a minimal experiment.
 
-## 1. Resumo
+## 1. Summary
 
-| # | Achado | Estado |
+| # | Finding | Status |
 |---|--------|--------|
-| 1 | O crash é um abort deliberado do Godot depois de `vkQueueSubmit` devolver `VK_ERROR_DEVICE_LOST`. Não é bug de ponteiro nem instrução inválida. | FATO |
-| 2 | O Switch não reporta a feature `mobile`; o jogo sobe em qualidade **Alta** (SSAO, SSIL, SSR, névoa volumétrica, glow, MSAA 2x, resolução até 1080p) em Forward+ no NVK/GM20B. | FATO (código); efeito no hang: HIPÓTESE |
-| 3 | O device lost vem de um hang de GPU. O que o provocou não está provado. | HIPÓTESE (ranqueada na seção 4) |
-| 4 | `missing path mask` (220 s) é regressão da recuperação: o `.pck` original tinha os 36 PNGs de máscara crus; o da v1/v2 só tem `.import`/`.ctex`. Não causa o device lost. | FATO |
-| 5 | Prewarm de 144,7 s = 33 s de shader zoo + 70 s carregando 6 cenas; 36 s antes disso são compilação de scripts dos autoloads. | FATO (tempos); causa de cada trecho: HIPÓTESE |
-| 6 | 8 525 texturas lossless somam ~2,7 GB em RGBA8 se todas fossem carregadas; só um subconjunto é carregado de cada vez, o que a cena usa não foi medido. | FATO (tamanhos); uso real: HIPÓTESE |
+| 1 | The crash is a deliberate Godot abort after `vkQueueSubmit` returns `VK_ERROR_DEVICE_LOST`. It is not a pointer bug or an invalid instruction. | FACT |
+| 2 | The Switch does not report the `mobile` feature; the game starts in **High** quality (SSAO, SSIL, SSR, volumetric fog, glow, MSAA 2x, resolution up to 1080p) in Forward+ on NVK/GM20B. | FACT (code); effect on the hang: HYPOTHESIS |
+| 3 | The device lost comes from a GPU hang. What caused it is not proven. | HYPOTHESIS (ranked in section 4) |
+| 4 | `missing path mask` (220 s) is a recovery regression: the original `.pck` had the 36 raw mask PNGs; the v1/v2 one only has `.import`/`.ctex`. It does not cause the device lost. | FACT |
+| 5 | Prewarm of 144,7 s = 33 s of shader zoo + 70 s loading 6 scenes; the 36 s before that are autoload script compilation. | FACT (times); cause of each stretch: HYPOTHESIS |
+| 6 | 8 525 lossless textures add up to ~2,7 GB in RGBA8 if all were loaded; only a subset is loaded at a time, and what the scene uses was not measured. | FACT (sizes); real use: HYPOTHESIS |
 
-## 2. Crash simbolizado
+## 2. Symbolized crash
 
-### 2.1 Binário [FATO]
-`/work/bav/build/godot/bin/godot.switch.template_release.arm64`: build-id `1a52fb27f27764791a26c99d2955753def08ccfb`, igual ao Module Id do `crash.log`. É o mesmo ELF da fase 5, stripped; `addr2line` não resolve. Simbolização por desmontagem e pelo fonte em `/work/bav/build/godot`.
+### 2.1 Binary [FACT]
+`/work/bav/build/godot/bin/godot.switch.template_release.arm64`: build-id `1a52fb27f27764791a26c99d2955753def08ccfb`, equal to the Module Id in `crash.log`. It is the same ELF as phase 5, stripped; `addr2line` does not resolve. Symbolized by disassembly and from the source in `/work/bav/build/godot`.
 
-### 2.2 PC `+0xead15c` [FATO]
-- Opcode `d4207d00` = `brk #0x3e8`, o `GENERATE_TRAP()` do Godot.
-- Logo antes: `mov w2,#3268` (linha), duas chamadas de impressão de erro e o `brk`. Isso é `CRASH_NOW_MSG` em `drivers/vulkan/rendering_device_driver_vulkan.cpp:3268`, dentro de `RenderingDeviceDriverVulkan::command_queue_execute_and_present`:
+### 2.2 PC `+0xead15c` [FACT]
+- Opcode `d4207d00` = `brk #0x3e8`, Godot's `GENERATE_TRAP()`.
+- Right before: `mov w2,#3268` (line), two error-print calls and the `brk`. This is `CRASH_NOW_MSG` in `drivers/vulkan/rendering_device_driver_vulkan.cpp:3268`, inside `RenderingDeviceDriverVulkan::command_queue_execute_and_present`:
 
 ```cpp
 err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
 if (err == VK_ERROR_DEVICE_LOST) {
     print_lost_device_info();
-    CRASH_NOW_MSG("Vulkan device was lost. ...");   // linha 3268
+    CRASH_NOW_MSG("Vulkan device was lost. ...");   // line 3268
 }
 ```
 
-- Isso bate com a última linha do log (`command_queue_execute_and_present`, 304,236 s). Resposta à pergunta 1: **é abort pós device-lost**, não outro erro.
+- This matches the last line of the log (`command_queue_execute_and_present`, 304.236 s). Answer to question 1: **it is an abort after device lost**, not another error.
 
-### 2.3 Pilha [FATO parcial]
-- `+0x22df140` (frame 0): logo após `blr` por vtable (+448), ou seja, chamada virtual ao driver Vulkan (`command_queue_execute_and_present`), feita pelo código de fim de frame do `RenderingDevice`. Os frames `+0x22dfde0`, `+0x22e0670` e `+0x2357400` encadeiam funções vizinhas do mesmo módulo (laços sobre o array de frames, struct de 440 B); `+0x24614e0` chama dois métodos virtuais em sequência (vtable +112 e +128) e é compatível com o laço de desenho do servidor de render.
-- Os nomes exatos desses frames não foram extraídos (sem símbolos). A conclusão do item 2.2 não depende deles.
+### 2.3 Stack [FACT, partial]
+- `+0x22df140` (frame 0): right after a `blr` through a vtable (+448), that is, a virtual call into the Vulkan driver (`command_queue_execute_and_present`), made by the `RenderingDevice` end-of-frame code. Frames `+0x22dfde0`, `+0x22e0670` and `+0x2357400` chain neighboring functions of the same module (loops over the frames array, a 440 B struct); `+0x24614e0` calls two virtual methods in sequence (vtable +112 and +128) and is consistent with the render server's draw loop.
+- The exact names of these frames were not extracted (no symbols). The conclusion of item 2.2 does not depend on them.
 
-### 2.4 O erro anterior [FATO]
-`Couldn't wait for Vulkan fence (VkResult error -4)` em 304,069 s vem de `fence_wait` (`vkWaitForFences` com timeout infinito, linha 3055). `-4` é `VK_ERROR_DEVICE_LOST`. `VK_EXT_device_fault not available` (304,2 s): o NVK não oferece a extensão, então não há informação de falta/endereço da GPU. A GPU travou (ou foi resetada pelo kernel/driver) e a engine esperava indefinidamente por ela até o driver declarar a perda.
+### 2.4 The earlier error [FACT]
+`Couldn't wait for Vulkan fence (VkResult error -4)` at 304.069 s comes from `fence_wait` (`vkWaitForFences` with an infinite timeout, line 3055). `-4` is `VK_ERROR_DEVICE_LOST`. `VK_EXT_device_fault not available` (304.2 s): NVK does not offer the extension, so there is no GPU fault/address information. The GPU hung (or was reset by the kernel/driver) and the engine waited for it indefinitely until the driver declared the loss.
 
-## 3. O que a cena fazia entre 220 e 304 s
+## 3. What the scene was doing between 220 and 304 s
 
-### 3.1 Linha do tempo [FATO]
-| t (s) | evento |
+### 3.1 Timeline [FACT]
+| t (s) | event |
 |-------|--------|
 | 3,6 | `[DBG] boot … os=Switch s3tc=true etc2=true astc=true bptc=true threads=true processors=3` |
-| 39,6 a 41,0 | todos os autoloads carregados (36 s desde o boot) |
+| 39,6 to 41,0 | all autoloads loaded (36 s since boot) |
 | 41,9 | prewarm start |
-| 74,8 | shader zoo pronto (32,9 s) |
-| 144,7 | prewarm end (mais 69,9 s) |
+| 74,8 | shader zoo ready (32,9 s) |
+| 144,7 | prewarm end (another 69,9 s) |
 | 158,6 | `[save]` |
 | 181,0 | `[transitions]` |
 | 220,7 | `missing path mask res://data/masks/pallet_town_path_0.png` |
 | 304,1 | fence -4, device lost, crash |
 
-Não há nenhuma linha entre 220,7 e 304,0 s. Não se sabe o que a GPU executava no instante do travamento; o log não registra memória, FPS nem cena ativa.
+There is no line between 220.7 and 304.0 s. It is not known what the GPU was running at the moment of the hang; the log records no memory, FPS or active scene.
 
-### 3.2 Configuração de render ativa [FATO, lida em `project.godot`, `settings.gd` e no template]
-- Renderer: **Forward+** (log, 1,056 s). O jogo não usa o Mobile renderer; `Settings` ainda prevê `gl_compatibility`.
-- `OS.has_feature("mobile")` é **falso** no Switch: `platform/switch/os_switch.cpp` não sobrescreve `_check_internal_feature_support` e o core só liga `mobile` nas plataformas Android/iOS. Consequência em `scripts/settings.gd`:
-  - `default_quality()` devolve 1 (Alta) (`settings.gd:199`).
-  - `render_scale()` devolve `min(1, 1080 / lado_menor)`: **1,0 em portátil (720p) e no dock (1080p)**, sem redução de resolução e sem FSR (`settings.gd:92-109`).
-  - Qualidade Alta liga: SSAO, SSIL, SSR (96 passos), glow, névoa volumétrica (`settings.gd:314-325`), sombras de todas as luzes (`:350`), MSAA 2x (`:381`) e atlas de sombras posicionais cheio.
-  - `project.godot`: sombra direcional 2048, `msaa_3d=4x` no projeto (o `Settings` troca para 2x depois do primeiro frame), bokeh de DOF configurado.
-  - Física a 60 Hz (a tabela de "mobile" de 30 Hz também não se aplica).
-- `WaterReflections` é autoload; há 19 pontos que criam `SubViewport` ou usam `render_target_update_mode` em `scripts/` (cada um renderiza a cena de novo).
-- Não há save, então a qualidade e a resolução vêm do padrão (Alta, Auto).
+### 3.2 Active render configuration [FACT, read in `project.godot`, `settings.gd` and in the template]
+- Renderer: **Forward+** (log, 1.056 s). The game does not use the Mobile renderer; `Settings` still provides for `gl_compatibility`.
+- `OS.has_feature("mobile")` is **false** on the Switch: `platform/switch/os_switch.cpp` does not override `_check_internal_feature_support`, and the core only turns `mobile` on for the Android/iOS platforms. Consequence in `scripts/settings.gd`:
+  - `default_quality()` returns 1 (High) (`settings.gd:199`).
+  - `render_scale()` returns `min(1, 1080 / lado_menor)`: **1.0 in handheld (720p) and docked (1080p)**, with no resolution reduction and no FSR (`settings.gd:92-109`).
+  - High quality turns on: SSAO, SSIL, SSR (96 steps), glow, volumetric fog (`settings.gd:314-325`), shadows for all lights (`:350`), MSAA 2x (`:381`) and a full positional shadow atlas.
+  - `project.godot`: directional shadow 2048, `msaa_3d=4x` in the project (`Settings` switches it to 2x after the first frame), DOF bokeh configured.
+  - Physics at 60 Hz (the 30 Hz "mobile" table does not apply either).
+- `WaterReflections` is an autoload; there are 19 places in `scripts/` that create a `SubViewport` or use `render_target_update_mode` (each one renders the scene again).
+- There is no save, so quality and resolution come from the defaults (High, Auto).
 
-### 3.3 Máscara ausente [FATO]
-`PathMask.decode()` (`scripts/world/terrain/path_mask.gd:179`) lê o PNG cru com `FileAccess.get_file_as_bytes("res://data/masks/…png")`. O `.pck` original (`work/src`) tinha os 36 `data/masks/*.png` crus (0 `.import`). Na recuperação o GDRE criou `.import` para eles, e o export só leva o `.ctex` (v2: 36 `.import`, 0 PNG cru). O erro é visual (os caminhos de terra não são desenhados) e não passa pela GPU. É a única diferença de arquivos cru entre o original e a v2 além dos addons removidos de propósito (varredura: 130 ausentes, 36 de máscara, o resto addons).
+### 3.3 Missing mask [FACT]
+`PathMask.decode()` (`scripts/world/terrain/path_mask.gd:179`) reads the raw PNG with `FileAccess.get_file_as_bytes("res://data/masks/…png")`. The original `.pck` (`work/src`) had the 36 raw `data/masks/*.png` (0 `.import`). During recovery GDRE created `.import` files for them, and the export only carries the `.ctex` (v2: 36 `.import`, 0 raw PNG). The error is visual (the dirt paths are not drawn) and does not go through the GPU. It is the only raw-file difference between the original and v2 apart from the addons removed on purpose (sweep: 130 missing, 36 masks, the rest addons).
 
-## 4. Hipóteses do device lost, ranqueadas
+## 4. Device lost hypotheses, ranked
 
-Nenhuma está provada. O fato comum: a GPU travou depois de ~84 s na cena do mundo, com carga de qualidade Alta em resolução cheia.
+None is proven. The common fact: the GPU hung after ~84 s in the world scene, with a High quality load at full resolution.
 
-**H-A (mais provável): carga excessiva por frame em qualidade Alta, resolução cheia e Forward+ no GM20B/NVK.** O trabalho de SSAO/SSIL/SSR/névoa volumétrica/glow/MSAA/sombras, mais os SubViewports de reflexo, estoura o tempo máximo de um trabalho de GPU, e o driver reseta o canal (equivalente de TDR). Indício: nada reduz a carga no Switch (seção 3.2). Contra: o hang aconteceu só depois de 84 s, não ao entrar na cena.
-- Experimento mínimo, sem build: criar `settings.cfg` em `sdmc:/switch/PokemonBattleAdvanced/data/` (que é o `user://` do app) com:
+**H-A (most likely): excessive per-frame load at High quality, full resolution and Forward+ on GM20B/NVK.** The SSAO/SSIL/SSR/volumetric fog/glow/MSAA/shadows work, plus the reflection SubViewports, exceeds the maximum time of a GPU job, and the driver resets the channel (the equivalent of TDR). Evidence: nothing reduces the load on the Switch (section 3.2). Against: the hang only happened after 84 s, not when entering the scene.
+- Minimal experiment, no build: create `settings.cfg` in `sdmc:/switch/PokemonBattleAdvanced/data/` (which is the app's `user://`) with:
   ```
   [options]
   quality=0
   resolution=1
   ```
-  (`quality=0` desliga SSAO/SSIL/SSR/glow/névoa e MSAA. **Correção da rodada 2:** com `resolution=1` a escala é `min(1, 720/lado_menor)`, que dá **1,0 em portátil** (render a 720p cheio, sem FSR) e 0,667 no dock; os 0,75 + FSR só valem com `resolution=0`.) Se o jogo passar de 304 s na mesma cena, H-A é confirmada. Se cair no mesmo ponto, H-A cai de ranking. **Resultado: caiu aos 264 s; ver a seção 8.**
-- Quem faz a gravação no SD é o dono; eu não escrevi nada.
+  (`quality=0` turns off SSAO/SSIL/SSR/glow/fog and MSAA. **Round 2 correction:** with `resolution=1` the scale is `min(1, 720/lado_menor)`, which gives **1.0 in handheld** (full 720p render, no FSR) and 0.667 docked; the 0.75 + FSR only applies with `resolution=0`.) If the game gets past 304 s in the same scene, H-A is confirmed. If it falls at the same point, H-A drops in the ranking. **Result: it fell at 264 s; see section 8.**
+- The owner writes to the SD; I wrote nothing.
 
-**H-B: acúmulo de memória de GPU/RAM até o driver perder o dispositivo.** Texturas "plain" (lossless, `compress/mode=0`) ocupam RGBA8 na VRAM: 8 525 arquivos de 189 MB em disco somam ~2,7 GB (estimativa por largura×altura×4, com mipmaps onde há; 43 delas têm ≥1024² e 11 têm 2048²). As 244 VRAM (s3tc e etc2) somam ~0,23 GB cada família, e **só uma** variante por textura é carregada (a engine escolhe a primeira entre `s3tc`, `etc2` que o dispositivo suporta: aqui `s3tc`). O pacote de 594 MB não entra na RAM; o tamanho do arquivo não importa, importa o que a cena carrega. A memória é compartilhada (Tegra X1, 4 GB totais, parte reservada ao sistema e ao hbmenu). Esperaria `VK_ERROR_OUT_OF_DEVICE_MEMORY` antes do device lost, e ele não aparece no log; por isso fica abaixo de H-A.
-- Experimento mínimo: o pck pode ganhar um autoload `[DBG]` que imprima a cada 5 s `RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)`, `RENDERING_INFO_TEXTURE_MEM_USED`, `OS.get_static_memory_usage()` e `Engine.get_frames_per_second()`. Só muda o `.pck`, não o template. Com isso se vê se a memória sobe até o travamento. Depende de nova geração do `.pck`, que não fiz.
+**H-B: GPU memory/RAM build-up until the driver loses the device.** "Plain" textures (lossless, `compress/mode=0`) take RGBA8 in VRAM: 8 525 files of 189 MB on disk add up to ~2.7 GB (estimated as width×height×4, with mipmaps where present; 43 of them are ≥1024² and 11 are 2048²). The 244 VRAM ones (s3tc and etc2) add up to ~0.23 GB per family, and **only one** variant per texture is loaded (the engine picks the first of `s3tc`, `etc2` the device supports: here `s3tc`). The 594 MB pack does not go into RAM; the file size does not matter, what the scene loads does. Memory is shared (Tegra X1, 4 GB total, part reserved for the system and hbmenu). I would expect `VK_ERROR_OUT_OF_DEVICE_MEMORY` before the device lost, and it does not appear in the log; that is why it ranks below H-A.
+- Minimal experiment: the pck can gain a `[DBG]` autoload that prints every 5 s `RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)`, `RENDERING_INFO_TEXTURE_MEM_USED`, `OS.get_static_memory_usage()` and `Engine.get_frames_per_second()`. It only changes the `.pck`, not the template. That shows whether memory climbs until the hang. It depends on generating a new `.pck`, which I did not do.
 
-**H-C: um shader ou efeito específico (loop longo em fragment/compute) pendura a GPU no NVK.** Candidatos pelo código: `water_reflection`/`garden_water`/`path_organic` (sombreadores de cenário em `Prewarm.SHADERS`), névoa volumétrica, SSR e `sun_shaft`. O prewarm de 33 s compilou os pipelines sem travar; um travamento só na execução na cena ainda é possível.
-- Experimento mínimo (bisseção, sem build): usar `settings.cfg` da H-A e depois reativar um efeito por vez. Alternativa com novo `.pck`: desativar o autoload `WaterReflections` e comparar.
+**H-C: a specific shader or effect (long loop in fragment/compute) hangs the GPU on NVK.** Candidates from the code: `water_reflection`/`garden_water`/`path_organic` (scenery shaders in `Prewarm.SHADERS`), volumetric fog, SSR and `sun_shaft`. The 33 s prewarm compiled the pipelines without hanging; a hang only during execution in the scene is still possible.
+- Minimal experiment (bisection, no build): use the H-A `settings.cfg` and then turn one effect back on at a time. Alternative with a new `.pck`: disable the `WaterReflections` autoload and compare.
 
-**H-D: bug do driver NVK/hardware em carga prolongada (térmico, clock).** `CPU-Boost` está ativo; o clock de GPU e a temperatura não são logados. Não é testável diretamente. Só se nenhuma das anteriores explicar.
+**H-D: NVK driver/hardware bug under sustained load (thermal, clock).** `CPU-Boost` is active; GPU clock and temperature are not logged. Not directly testable. Only if none of the above explains it.
 
-Observação: a engine espera o fence com `UINT64_MAX`; se a GPU simplesmente ficasse lenta, não haveria erro. O `-4` indica que o driver declarou a perda, não que o jogo ficou lento.
+Note: the engine waits on the fence with `UINT64_MAX`; if the GPU simply became slow, there would be no error. The `-4` means the driver declared the loss, not that the game became slow.
 
-## 5. Prewarm de 144,7 s
+## 5. Prewarm of 144.7 s
 
-### 5.1 Fato
-- 36 s (3,6 → 39,6 s) antes do prewarm: compilação dos scripts dos autoloads (a árvore de `preload` puxa quase todos os scripts do jogo); processors=3 (3 núcleos A57 do homebrew, a 1785 MHz com boost).
-- 32,9 s: `_warm_shader_zoo()` (`prewarm.gd:135`): 44 shaders 3D + 4 de canvas + inline, **um quad e um `await process_frame` por shader**, num SubViewport de 64×64 com sombra e MSAA do viewport.
-- 69,9 s: `_preload_scenes()` carrega em sequência 6 cenas (`WARM_SCENES`): `pallet_town_interiors`, `Bedroom`, `PlayerHouse`, `overworld`, `zones/pallet_town`, `zones/route_1`, com `load_threaded_request`.
-- `Prewarm.wanted()` só devolve falso em modo `headless` ou no editor (`prewarm.gd:~103`). Não há argumento de linha de comando nem flag para pular.
+### 5.1 Fact
+- 36 s (3.6 → 39.6 s) before the prewarm: compilation of the autoload scripts (the `preload` tree pulls in almost all of the game's scripts); processors=3 (3 A57 cores for homebrew, at 1785 MHz with boost).
+- 32.9 s: `_warm_shader_zoo()` (`prewarm.gd:135`): 44 3D shaders + 4 canvas shaders + inline, **one quad and one `await process_frame` per shader**, in a 64×64 SubViewport with the viewport's shadow and MSAA.
+- 69.9 s: `_preload_scenes()` loads 6 scenes in sequence (`WARM_SCENES`): `pallet_town_interiors`, `Bedroom`, `PlayerHouse`, `overworld`, `zones/pallet_town`, `zones/route_1`, with `load_threaded_request`.
+- `Prewarm.wanted()` only returns false in `headless` mode or in the editor (`prewarm.gd:~103`). There is no command-line argument or flag to skip it.
 
-### 5.2 Hipóteses
-- O shader zoo é CPU-bound (SPIR-V e compilação NVK) e deve cair no segundo boot se o cache de pipelines persistir (`rendering/shader_compiler/shader_cache` é true por padrão e `OS_Switch::get_cache_path()` é `<app>/data/cache`). **Teste:** abrir o jogo uma segunda vez e comparar `[DBG] prewarm shader zoo done`. Se não cair, o cache não persiste.
-- Os 70 s das cenas são leitura do SD e decodificação/upload de texturas e malhas (primeiras cenas do mundo). **Teste:** o mesmo segundo boot; se a leitura estiver em cache de página do sistema, cai.
-- Os 36 s dos autoloads não têm cache; só reduzem se houver menos scripts no caminho dos `preload`.
+### 5.2 Hypotheses
+- The shader zoo is CPU-bound (SPIR-V and NVK compilation) and should drop on the second boot if the pipeline cache persists (`rendering/shader_compiler/shader_cache` is true by default and `OS_Switch::get_cache_path()` is `<app>/data/cache`). **Test:** open the game a second time and compare `[DBG] prewarm shader zoo done`. If it does not drop, the cache does not persist.
+- The 70 s of scenes are SD reads plus texture and mesh decoding/upload (the first world scenes). **Test:** the same second boot; if the reads are in the system's page cache, it drops.
+- The 36 s of autoloads have no cache; they only shrink with fewer scripts on the `preload` path.
 
-### 5.3 Pular ou limitar (proposta, não aplicada)
-- `Prewarm.wanted()` retorna falso quando `OS.get_name() == "Switch"`: o título aparece ~110 s antes. Em troca, a primeira vez que cada shader/cena aparece causa engasgos e o trabalho de compilação cai no meio do jogo. Como o device lost surgiu no jogo, **pular o prewarm também muda o risco do hang**; só decidir depois de H-A.
-- Alternativa menor: manter o zoo e pular só `_preload_scenes()` (70 s), mantendo `pallet_town` e `overworld` com carga normal na transição.
-- Não há informação suficiente para dizer se o prewarm ajuda ou piora a estabilidade.
+### 5.3 Skip or limit (proposal, not applied)
+- `Prewarm.wanted()` returns false when `OS.get_name() == "Switch"`: the title shows up ~110 s earlier. In exchange, the first time each shader/scene appears causes stutters and the compilation work lands in the middle of the game. Since the device lost appeared in-game, **skipping the prewarm also changes the hang risk**; decide only after H-A.
+- Smaller alternative: keep the zoo and skip only `_preload_scenes()` (70 s), keeping `pallet_town` and `overworld` with normal loading on transition.
+- There is not enough information to say whether the prewarm helps or hurts stability.
 
-## 6. Mudanças propostas (não aplicadas; nenhum build)
+## 6. Proposed changes (not applied; no build)
 
-Ordem sugerida, uma variável por rodada:
+Suggested order, one variable per round:
 
-1. **Sem build (arquivo no SD, feito pelo dono):** `data/settings.cfg` com `quality=0` e `resolution=1` (seção 4, H-A). Resultado esperado: passa de 304 s ou cai no mesmo ponto.
-2. **Novo `.pck` (sem mexer no template), pacote único com:**
-   - `apply_quality`: tratar `OS.get_name() == "Switch"` como `mobile` para o padrão de qualidade (padrão 0), render scale ≤ 0,75 (540p portátil, 720p no dock) e FSR; sombras e MSAA off por padrão.
+1. **No build (file on the SD, done by the owner):** `data/settings.cfg` with `quality=0` and `resolution=1` (section 4, H-A). Expected result: gets past 304 s or falls at the same point.
+2. **New `.pck` (without touching the template), a single package with:**
+   - `apply_quality`: treat `OS.get_name() == "Switch"` as `mobile` for the default quality (default 0), render scale ≤ 0.75 (540p handheld, 720p docked) and FSR; shadows and MSAA off by default.
    - `export_presets.cfg`/`project.godot`: `anti_aliasing/quality/msaa_3d=0`, `lights_and_shadows/directional_shadow/size=1024`.
-   - Máscaras: remover os 36 `.import` de `data/masks/*.png` na cópia, para o PNG ir cru no `.pck` como no original. Corrige o `missing path mask`.
-   - Instrumentação `[DBG]` de memória e FPS a cada 5 s (H-B), mais o nome da cena ativa.
-   - `Prewarm.wanted()` só na rodada seguinte, depois de H-A.
-3. **Template:** se for preciso tornar o Switch "mobile" na engine (`OS.has_feature("mobile")`), isso exige novo build do template; só com autorização do dono.
+   - Masks: remove the 36 `.import` files of `data/masks/*.png` in the copy, so the PNG goes raw into the `.pck` as in the original. Fixes the `missing path mask`.
+   - `[DBG]` memory and FPS instrumentation every 5 s (H-B), plus the name of the active scene.
+   - `Prewarm.wanted()` only in the following round, after H-A.
+3. **Template:** if the Switch must become "mobile" in the engine (`OS.has_feature("mobile")`), that needs a new template build; only with the owner's authorization.
 
-## 7. O que ficou verificado e o que não
+## 7. What was verified and what was not
 
-| Verificado | Não verificado |
+| Verified | Not verified |
 |-----------|----------------|
-| ELF e build-id; PC = `CRASH_NOW_MSG` em `rendering_device_driver_vulkan.cpp:3268` após `vkQueueSubmit` = DEVICE_LOST | Nomes exatos dos frames 1 a 4 da pilha |
-| `-4` do fence = DEVICE_LOST; sem `VK_EXT_device_fault` | O que a GPU executava no instante do travamento |
-| Switch não reporta `mobile`; qualidade Alta, render scale 1,0, Forward+ | Se a carga de efeitos é a causa (H-A) |
-| 36 PNGs de máscara crus no original, ausentes na v1/v2 | Quanto de VRAM/RAM a cena usa de fato (H-B) |
-| Tempos de boot, zoo e preload (log) | Se o cache de pipelines persiste entre boots |
-| Tamanho das texturas lossless e VRAM (estimado por cabeçalhos) | Qualquer teste em Switch real |
+| ELF and build-id; PC = `CRASH_NOW_MSG` at `rendering_device_driver_vulkan.cpp:3268` after `vkQueueSubmit` = DEVICE_LOST | Exact names of stack frames 1 to 4 |
+| Fence `-4` = DEVICE_LOST; no `VK_EXT_device_fault` | What the GPU was running at the moment of the hang |
+| Switch does not report `mobile`; High quality, render scale 1,0, Forward+ | Whether the effects load is the cause (H-A) |
+| 36 raw mask PNGs in the original, missing in v1/v2 | How much VRAM/RAM the scene actually uses (H-B) |
+| Boot, zoo and preload times (log) | Whether the pipeline cache persists between boots |
+| Size of the lossless textures and VRAM (estimated from headers) | Any test on a real Switch |
 
 ---
 
-# 8. Rodada 2 (v3cfg): H-A falhou, mesma assinatura de crash (2026-12-01)
+# 8. Round 2 (v3cfg): H-A failed, same crash signature (2026-12-01)
 
-Evidência: `work/evidence-2026-12-01-v3cfg/{logs.txt,crash.log}`. Configuração do teste: `data/settings.cfg` com `[options] quality=0 resolution=1`. Nada foi gerado, escrito no SD ou testado por mim.
+Evidence: `work/evidence-2026-12-01-v3cfg/{logs.txt,crash.log}`. Test configuration: `data/settings.cfg` with `[options] quality=0 resolution=1`. Nothing was generated, written to the SD or tested by me.
 
-## 8.1 Crash idêntico [FATO]
-- PC `+0xead15c`, opcode `d4207d00` (`brk #0x3e8`), LR igual ao PC, pilha com os mesmos retornos `+0x22df140`, `+0x22dfde0`, `+0x22e0670`, `+0x2357400`, `+0x24614e0`. O log termina com fence `-4`, `VK_EXT_device_fault not available` e `Vulkan device was lost` em `rendering_device_driver_vulkan.cpp:3268`. Mesma causa imediata da seção 2: abort do Godot depois de `VK_ERROR_DEVICE_LOST`.
-- Nenhuma linha de erro de memória nos dois logs (`grep -c "out of|OUT_OF|vkAllocate|memory"` = 0 em v2 e v3cfg).
-- `Program ID 0100152000022000`, `Process Name hbloader` (v3cfg). Não é o título do Álbum (`010000000000100D`). Pelo que sei, esse ID é o de um jogo comercial usado como *title override*, o que indica lançamento em modo Application (não applet). Isso não está verificado aqui e não prova que R foi segurado.
+## 8.1 Identical crash [FACT]
+- PC `+0xead15c`, opcode `d4207d00` (`brk #0x3e8`), LR equal to the PC, stack with the same returns `+0x22df140`, `+0x22dfde0`, `+0x22e0670`, `+0x2357400`, `+0x24614e0`. The log ends with fence `-4`, `VK_EXT_device_fault not available` and `Vulkan device was lost` at `rendering_device_driver_vulkan.cpp:3268`. Same immediate cause as section 2: Godot abort after `VK_ERROR_DEVICE_LOST`.
+- No memory error line in either log (`grep -c "out of|OUT_OF|vkAllocate|memory"` = 0 in v2 and v3cfg).
+- `Program ID 0100152000022000`, `Process Name hbloader` (v3cfg). It is not the Album title (`010000000000100D`). As far as I know, this ID belongs to a commercial game used as a *title override*, which indicates a launch in Application mode (not applet). This is not verified here and does not prove that R was held.
 
-## 8.2 Linha do tempo v2 contra v3cfg [FATO, dos logs]
-| evento | v2 (t em s) | v3cfg (t em s) |
+## 8.2 v2 versus v3cfg timeline [FACT, from the logs]
+| event | v2 (t in s) | v3cfg (t in s) |
 |---|---|---|
 | boot `[DBG]` | 3,6 | 3,6 |
-| autoloads carregados | 39,6 | 26,7 |
+| autoloads loaded | 39,6 | 26,7 |
 | prewarm start | 41,9 | 28,9 |
-| shader zoo pronto | 74,8 (32,9 s) | 81,0 (52,1 s) |
+| shader zoo ready | 74,8 (32,9 s) | 81,0 (52,1 s) |
 | prewarm end | 144,7 (102,8 s) | 159,0 (130,1 s) |
 | `[save]` | 158,6 | 161,4 |
 | `[transitions] freed 0 …` | 181,0 | 194,7 |
 | `missing path mask` | 220,7 | 233,1 |
 | device lost | 304,1 | 264,1 |
-| transição → máscara | 39,7 | 38,4 |
-| máscara → crash | 83,4 | 31,0 |
+| transition → mask | 39,7 | 38,4 |
+| mask → crash | 83,4 | 31,0 |
 
-Leituras que o log sustenta:
-- A construção do mundo de Pallet Town leva ~39 s nos dois (transições → erro da máscara), então o erro da máscara marca o fim da construção. O crash vem **depois** dela, já com a cena montada, em 83 s (v2) e 31 s (v3cfg). O intervalo não é constante: não é um evento fixo (um shader específico no primeiro frame teria atraso igual).
-- O shader zoo ficou **mais lento** na v3cfg (52 s contra 33 s) e o prewarm inteiro também (130 s contra 103 s), apesar de qualidade menor e autoloads mais rápidos (cache de páginas do SD). Não tenho explicação provada; a diferença de zoo é a favor de "o cache de pipelines não persiste ou não é usado" (HIPÓTESE, ver 8.5).
-- O processo vive 304 s e 264 s: o crash não ocorre num tempo absoluto fixo desde o boot.
+Readings the log supports:
+- Building the Pallet Town world takes ~39 s in both (transitions → mask error), so the mask error marks the end of the build. The crash comes **after** it, with the scene already assembled, 83 s (v2) and 31 s (v3cfg) later. The interval is not constant: it is not a fixed event (a specific shader on the first frame would have the same delay).
+- The shader zoo was **slower** on v3cfg (52 s versus 33 s) and so was the whole prewarm (130 s versus 103 s), despite lower quality and faster autoloads (SD page cache). I have no proven explanation; the zoo difference favors "the pipeline cache does not persist or is not used" (HYPOTHESIS, see 8.5).
+- The process lives 304 s and 264 s: the crash does not happen at a fixed absolute time since boot.
 
-## 8.3 O `settings.cfg` foi aplicado? [parte FATO, parte NÃO PROVÁVEL]
-FATO (código do template e do jogo):
-- `OS_Switch::get_user_data_dir()` devolve `get_data_path()` = `<diretório do executável>/data` (`platform/switch/os_switch.cpp:101-120`), sem subpasta de projeto (o `use_custom_user_dir` do projeto é só do `daily_tower_build`). O diretório do executável vem de `argv[0]`, e o `logs.txt` é gravado no mesmo diretório (`get_app_dir_from_argv`, `switch_wrap.cpp:97-130`). Logo, `user://settings.cfg` = `sdmc:/switch/PokemonBattleAdvanced/data/settings.cfg`, ao lado do `logs.txt` (o dist tem `PokemonBattleAdvanced/PokemonBattleAdvanced.nro`).
-- `Settings.load_cfg()` usa `read_path()`: `SharedPaths.for_user_path` só devolve caminho no Android; no Switch o caminho é `user://settings.cfg` (`settings.gd:40,204-222`). Lê `[options] quality` e `resolution` com `clampi` (`settings.gd:252-253`). Qualidade 0 = "Low", resolução 1 = "720p".
-- `Settings` chama `apply_quality.call_deferred()` no `_ready`, que aplica escala, MSAA e atlas de sombras e percorre os `WorldEnvironment`.
-- Efeito real do par `quality=0 resolution=1`: SSAO, SSIL, SSR, glow e névoa volumétrica desligados, MSAA desligado, atlas de sombras posicionais 1024; escala 3D = `min(1, 720/lado_menor)` = **1,0 em portátil** (720p cheio) e 0,667 no dock. Sombras direcionais, SubViewports de reflexo e física a 60 Hz **não** mudam (`settings.gd:92-98, 296-325, 375-392`).
+## 8.3 Was `settings.cfg` applied? [part FACT, part NOT PROVABLE]
+FACT (template and game code):
+- `OS_Switch::get_user_data_dir()` returns `get_data_path()` = `<executable directory>/data` (`platform/switch/os_switch.cpp:101-120`), with no project subfolder (the project's `use_custom_user_dir` only belongs to `daily_tower_build`). The executable directory comes from `argv[0]`, and `logs.txt` is written to the same directory (`get_app_dir_from_argv`, `switch_wrap.cpp:97-130`). So `user://settings.cfg` = `sdmc:/switch/PokemonBattleAdvanced/data/settings.cfg`, next to `logs.txt` (the dist has `PokemonBattleAdvanced/PokemonBattleAdvanced.nro`).
+- `Settings.load_cfg()` uses `read_path()`: `SharedPaths.for_user_path` only returns a path on Android; on the Switch the path is `user://settings.cfg` (`settings.gd:40,204-222`). It reads `[options] quality` and `resolution` with `clampi` (`settings.gd:252-253`). Quality 0 = "Low", resolution 1 = "720p".
+- `Settings` calls `apply_quality.call_deferred()` in `_ready`, which applies scale, MSAA and shadow atlas and walks the `WorldEnvironment` nodes.
+- Real effect of the pair `quality=0 resolution=1`: SSAO, SSIL, SSR, glow and volumetric fog off, MSAA off, positional shadow atlas 1024; 3D scale = `min(1, 720/lado_menor)` = **1.0 in handheld** (full 720p) and 0.667 docked. Directional shadows, reflection SubViewports and 60 Hz physics do **not** change (`settings.gd:92-98, 296-325, 375-392`).
 
-NÃO PROVÁVEL com a evidência atual:
-- `ConfigFile.load` falha em silêncio e nenhuma linha do log registra qualidade, resolução, escala ou MSAA. O log só tem `[save] path=user://save.json` (caminho virtual, não o real). Se o arquivo estava com outro nome (por exemplo `settings.cfg.txt`), em outra pasta, ou sem a seção `[options]`, o jogo subiu em Alta sem aviso. O dono sabe onde o gravou: conferir com o caminho acima.
-- Indício fraco: a qualidade menor não encurtou o prewarm nem o zoo (8.2), o que combina com "não aplicado", mas também com "o zoo não depende de qualidade".
+NOT PROVABLE with the current evidence:
+- `ConfigFile.load` fails silently and no log line records quality, resolution, scale or MSAA. The log only has `[save] path=user://save.json` (virtual path, not the real one). If the file had another name (for example `settings.cfg.txt`), was in another folder, or lacked the `[options]` section, the game started in High without warning. The owner knows where they wrote it: check it against the path above.
+- Weak evidence: the lower quality did not shorten the prewarm or the zoo (8.2), which fits "not applied", but also "the zoo does not depend on quality".
 
-Conclusão: H-A não está refutada nem confirmada, porque a aplicação do arquivo não foi comprovada. Se o arquivo foi aplicado, o crash ocorre com efeitos de pós-processo e MSAA desligados, e H-A (efeitos pesados) perde peso.
+Conclusion: H-A is neither refuted nor confirmed, because applying the file was not proven. If the file was applied, the crash happens with post-processing effects and MSAA off, and H-A (heavy effects) loses weight.
 
-## 8.4 Memória [FATO onde indicado, o resto ESTIMATIVA]
-- O `.pck` de 594 MB (duas variantes, s3tc e etc2) não fica residente: o Godot lê só o índice (≈21 000 entradas) e os arquivos sob demanda. O tamanho do arquivo não é o consumo de RAM nem de VRAM.
-- Texturas lossless ("plain") viram RGBA8 sem compressão (4 B/pixel, +33% com mipmaps). Soma teórica de todas as `.ctex` plain: ~2,7 GB (seção 1, linha 6); isso é teto, não consumo.
-- Alcance estático das 6 cenas do prewarm (`WARM_SCENES`, dependências em `.tscn/.tres/.gd` por varredura recursiva de `res://`): 350 arquivos, 64 texturas plain ≈ 17 MB e 8 texturas s3tc ≈ 3 MB de VRAM. Ou seja, **o prewarm retém pouca memória por referência estática**. Retenção: `_kept[path] = res` guarda as 6 `PackedScene` em variável estática até `Prewarm.release()` (`prewarm.gd:100-108,269-270`); a liberação não foi traçada aqui.
-- Ressalva: modelos e props de Pallet Town entram dinamicamente (`Props`, `AsyncAssets`); `assets/models` pesa 426 MB no projeto e a fatia carregada não pôde ser calculada sem rodar. `[transitions] freed 0 cached models/materials` em 181 s e 194,7 s mostra que o cache de props estava vazio nesse ponto (nada a liberar).
-- O que cresce entre 160 s e 264 s: **não há dado**. Os logs não têm uso de memória, VRAM, FPS nem nome da cena. As candidatas (HIPÓTESE): construção de Pallet Town (~39 s, carga dinâmica de modelos e texturas plain), SubViewports de `WaterReflections`, buffers de sombra e do renderer.
-- Teto de hardware: 4 GB de RAM unificada, compartilhada entre CPU e GPU (Tegra X1); o homebrew em modo Application dispõe de menos que isso (o README do bavvtm diz: "Full RAM Mode Required: Launching from the Album menu (Applet Mode) is blocked due to low memory", e o template mostra um splash e não roda o jogo em applet; `godot_switch.cpp:29-30`). O orçamento exato de heap e GPU não foi medido.
+## 8.4 Memory [FACT where indicated, the rest ESTIMATE]
+- The 594 MB `.pck` (two variants, s3tc and etc2) is not resident: Godot reads only the index (≈21 000 entries) and the files on demand. The file size is not the RAM or VRAM consumption.
+- Lossless ("plain") textures become uncompressed RGBA8 (4 B/pixel, +33% with mipmaps). Theoretical sum of all plain `.ctex`: ~2.7 GB (section 1, line 6); that is a ceiling, not consumption.
+- Static reach of the 6 prewarm scenes (`WARM_SCENES`, dependencies in `.tscn/.tres/.gd` by recursive sweep of `res://`): 350 files, 64 plain textures ≈ 17 MB and 8 s3tc textures ≈ 3 MB of VRAM. That is, **the prewarm retains little memory through static references**. Retention: `_kept[path] = res` keeps the 6 `PackedScene` in a static variable until `Prewarm.release()` (`prewarm.gd:100-108,269-270`); the release was not traced here.
+- Caveat: Pallet Town models and props come in dynamically (`Props`, `AsyncAssets`); `assets/models` weighs 426 MB in the project and the loaded slice could not be computed without running. `[transitions] freed 0 cached models/materials` at 181 s and 194.7 s shows the props cache was empty at that point (nothing to free).
+- What grows between 160 s and 264 s: **there is no data**. The logs have no memory use, VRAM, FPS or scene name. The candidates (HYPOTHESIS): building Pallet Town (~39 s, dynamic loading of models and plain textures), `WaterReflections` SubViewports, shadow and renderer buffers.
+- Hardware ceiling: 4 GB of unified RAM, shared between CPU and GPU (Tegra X1); homebrew in Application mode gets less than that (the bavvtm README says: "Full RAM Mode Required: Launching from the Album menu (Applet Mode) is blocked due to low memory", and the template shows a splash and does not run the game in applet mode; `godot_switch.cpp:29-30`). The exact heap and GPU budget was not measured.
 
-### Sobre o item do mesa-switch citado no pedido [FATO, fonte lida]
-O link `danfromtico/mesa-switch/issues/8` redireciona para a **pull request #8** ("horizon: report device OOM when GPU buffer backing allocation fails"). O texto diz que uma falha de alocação do backing de um buffer de GPU, depois de esvaziar o cache de BOs, passa a devolver `NOUVEAU_HORIZON_ERROR_OUT_OF_DEVICE_MEMORY` (antes era classificada como falha de memória do host). A própria descrição diz que corrige a classificação, "not the amount of available memory", e que um teste de exaustão em hardware não foi feito. **Ela não menciona `VK_ERROR_DEVICE_LOST`.** Portanto: não prova que o nosso device lost seja OOM. Ela só mostra que o NVK no Horizon pode errar o tipo de erro numa falha de alocação. Se o Godot recebesse o código, ele imprimiria um erro de memória antes (não há nenhum). Se a falha de alocação se manifestar como perda de dispositivo em outro caminho do driver, isso não está documentado na fonte lida. H-B sobe de peso, mas por exclusão, não por prova.
+### About the mesa-switch item cited in the request [FACT, source read]
+The link `danfromtico/mesa-switch/issues/8` redirects to **pull request #8** ("horizon: report device OOM when GPU buffer backing allocation fails"). The text says that a failure to allocate a GPU buffer's backing, after emptying the BO cache, now returns `NOUVEAU_HORIZON_ERROR_OUT_OF_DEVICE_MEMORY` (before, it was classified as a host memory failure). The description itself says it fixes the classification, "not the amount of available memory", and that an exhaustion test on hardware was not done. **It does not mention `VK_ERROR_DEVICE_LOST`.** Therefore: it does not prove our device lost is OOM. It only shows that NVK on Horizon can report the wrong error type on an allocation failure. If Godot received the code, it would print a memory error first (there is none). Whether an allocation failure shows up as device loss through another driver path is not documented in the source read. H-B gains weight, but by exclusion, not by proof.
 
-## 8.5 Hipóteses reordenadas
-| # | Hipótese | Peso agora | Por quê |
+## 8.5 Reordered hypotheses
+| # | Hypothesis | Weight now | Why |
 |---|---|---|---|
-| H-B | Esgotamento de memória unificada (RAM/GPU) durante ou depois da construção do mundo | maior | efeitos desligados (se aplicados) não evitaram o crash; o crash ocorre depois do mundo montado; intervalo variável combina com acúmulo; sem dado direto e sem mensagem de OOM |
-| H-E | `settings.cfg` não aplicado (nome, pasta, seção) | média | sem log de qualidade; a v3cfg foi mais lenta no prewarm |
-| H-C | Shader/efeito específico de Pallet Town (água, reflexos, sombras direcionais, `sun_shaft`) | média | a cena montada é a mesma nas duas rodadas; não muda com `quality=0` (reflexos e sombra direcional ficam) |
-| H-A | Carga de pós-processo/MSAA | baixa (se H-E for descartada) | só se desligar isso não bastar, e a rodada não prova aplicação |
-| H-D | Driver/térmico/tempo de uso | baixa | tempos de queda diferentes (264 s e 304 s) não indicam limite fixo; sem log térmico |
+| H-B | Exhaustion of unified memory (RAM/GPU) during or after the world build | highest | effects off (if applied) did not prevent the crash; the crash happens after the world is assembled; a variable interval fits build-up; no direct data and no OOM message |
+| H-E | `settings.cfg` not applied (name, folder, section) | medium | no quality log; v3cfg was slower in the prewarm |
+| H-C | A specific Pallet Town shader/effect (water, reflections, directional shadows, `sun_shaft`) | medium | the assembled scene is the same in both rounds; does not change with `quality=0` (reflections and directional shadow stay) |
+| H-A | Post-processing/MSAA load | low (if H-E is ruled out) | only if turning those off is not enough, and the round does not prove they were applied |
+| H-D | Driver/thermal/uptime | low | different crash times (264 s and 304 s) do not indicate a fixed limit; no thermal log |
 
-## 8.6 Experimentos mínimos (nenhum executado)
-**Sem build nem `.pck` novo (só arquivos no SD, feitos pelo dono):**
-1. *Provar a aplicação da config (H-E):* conferir que o arquivo está em `sdmc:/switch/PokemonBattleAdvanced/data/settings.cfg`, com a primeira linha `[options]`. Observação visual: com `quality=0` não há SSAO, brilho (glow), névoa volumétrica nem reflexos de tela, e as bordas ficam serrilhadas (sem MSAA). Se o visual não mudar, a config não foi lida.
-2. *Mudar de renderer (H-A/H-C/H-B):* criar `sdmc:/switch/PokemonBattleAdvanced/args.txt` (tokens separados por espaço ou linha; `#` abre comentário, parser em `switch_wrap.cpp:145-165`) com `--rendering-method mobile`. O Mobile usa menos memória de renderer (sem buffers de SSAO/SSR/volumétrico) mas é a mesma API Vulkan. É um experimento de risco: a compatibilidade dos shaders do jogo com o Mobile no NVK não foi testada. Se o crash persistir com Mobile, H-A sai quase de vez.
-3. *Resolução menor de verdade (H-B/H-A):* com `resolution=0` e `quality=0` o jogo usa escala 0,75 com FSR no portátil (540p), que reduz os buffers de render. Se passar de 264 s, a pressão é de render target (memória ou carga), não de textura.
+## 8.6 Minimal experiments (none run)
+**No build and no new `.pck` (only files on the SD, done by the owner):**
+1. *Prove the config was applied (H-E):* check that the file is at `sdmc:/switch/PokemonBattleAdvanced/data/settings.cfg`, with `[options]` as the first line. Visual check: with `quality=0` there is no SSAO, glow, volumetric fog or screen-space reflections, and edges are jagged (no MSAA). If the look does not change, the config was not read.
+2. *Change renderer (H-A/H-C/H-B):* create `sdmc:/switch/PokemonBattleAdvanced/args.txt` (tokens separated by spaces or lines; `#` starts a comment, parser in `switch_wrap.cpp:145-165`) with `--rendering-method mobile`. Mobile uses less renderer memory (no SSAO/SSR/volumetric buffers) but it is the same Vulkan API. It is a risky experiment: the compatibility of the game's shaders with Mobile on NVK was not tested. If the crash persists with Mobile, H-A is almost out.
+3. *Truly lower resolution (H-B/H-A):* with `resolution=0` and `quality=0` the game uses a 0.75 scale with FSR in handheld (540p), which shrinks the render buffers. If it gets past 264 s, the pressure is from render targets (memory or load), not textures.
 
-**Com `.pck` novo (precisa de autorização do dono; nada foi gerado):**
-4. *Instrumentação mínima (H-B, H-E):* um autoload `[DBG]` com este conteúdo:
+**With a new `.pck` (needs the owner's authorization; nothing was generated):**
+4. *Minimal instrumentation (H-B, H-E):* a `[DBG]` autoload with this content:
 ```gdscript
 extends Node
 func _ready() -> void:
@@ -228,88 +228,88 @@ func _tick() -> void:
 		Engine.get_frames_per_second(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
 		str(get_tree().current_scene.scene_file_path) if get_tree().current_scene else "-"])
 ```
-   O `logs.txt` é sem buffer (`_IONBF`), então as últimas linhas antes do crash sobrevivem. A primeira linha prova a configuração aplicada. Com a série de 5 em 5 s dá para ver se `static`/`vram` sobem até o instante do device lost e se o FPS cai antes dele.
-5. *Pular o prewarm por flag (sem GPU extra):* hoje `Prewarm.wanted()` (`prewarm.gd:112-113`) só olha `headless`/editor e não há flag. Alteração mínima proposta: `return DisplayServer.get_name() != "headless" and not Engine.is_editor_hint() and not ("--no-prewarm" in OS.get_cmdline_user_args())`. O `args.txt` passa o argumento com `-- --no-prewarm` (o `Settings` já usa o mesmo mecanismo com `--mobile-physics-cap`). Efeito esperado: título ~100 a 130 s mais cedo; o custo vem como compilação de shader e carga no meio do jogo. Isso testa se o prewarm contribui para o esgotamento (as 6 cenas ficam retidas em `_kept`) ou para o travamento.
+   `logs.txt` is unbuffered (`_IONBF`), so the last lines before the crash survive. The first line proves the applied configuration. The 5 s series shows whether `static`/`vram` climb until the moment of the device lost and whether FPS drops before it.
+5. *Skip the prewarm with a flag (no extra GPU):* today `Prewarm.wanted()` (`prewarm.gd:112-113`) only looks at `headless`/editor and there is no flag. Proposed minimal change: `return DisplayServer.get_name() != "headless" and not Engine.is_editor_hint() and not ("--no-prewarm" in OS.get_cmdline_user_args())`. `args.txt` passes the argument with `-- --no-prewarm` (`Settings` already uses the same mechanism with `--mobile-physics-cap`). Expected effect: title ~100 to 130 s sooner; the cost comes as shader compilation and loading mid-game. This tests whether the prewarm contributes to the exhaustion (the 6 scenes stay retained in `_kept`) or to the hang.
 
-**Ordem sugerida:** 1 (grátis, resolve H-E), depois 3 e 2 (sem `.pck`), e em paralelo um `.pck` de teste único com 4 + 5, para que a próxima falha traga curva de memória e prova da configuração.
+**Suggested order:** 1 (free, settles H-E), then 3 and 2 (no `.pck`), and in parallel a single test `.pck` with 4 + 5, so the next failure brings a memory curve and proof of the configuration.
 
-## 8.7 Verificado e não verificado nesta rodada
-| Verificado | Não verificado |
+## 8.7 Verified and not verified in this round
+| Verified | Not verified |
 |---|---|
-| Mesmo PC e mesma pilha; mesma causa imediata (abort pós device-lost) | Se `settings.cfg` foi lido (sem log) |
-| `user://` = `<diretório do app>/data`, mesmo diretório do `logs.txt`; `Settings` lê `[options] quality/resolution` desse arquivo | Uso real de RAM/VRAM em qualquer instante |
-| `resolution=1` dá escala 1,0 em portátil; a descrição da rodada 1 estava errada | O que a GPU executava em 264 s |
-| Mundo leva ~39 s para montar; crash vem 83 s (v2) e 31 s (v3cfg) depois | Por que o shader zoo ficou mais lento (52 s) e se o cache de pipelines persiste |
-| Retenção estática das 6 cenas ≈ 20 MB de textura; modelos dinâmicos não medidos | Se o item do mesa-switch se aplica (a PR #8 não cita device lost) |
-| Nenhuma mensagem de OOM nos logs | Se o lançamento foi em Full RAM (indício: Program ID de título, não de applet) |
+| Same PC and same stack; same immediate cause (abort after device lost) | Whether `settings.cfg` was read (no log) |
+| `user://` = `<app directory>/data`, same directory as `logs.txt`; `Settings` reads `[options] quality/resolution` from that file | Real RAM/VRAM use at any moment |
+| `resolution=1` gives scale 1,0 in handheld; the round 1 description was wrong | What the GPU was running at 264 s |
+| The world takes ~39 s to assemble; the crash comes 83 s (v2) and 31 s (v3cfg) later | Why the shader zoo became slower (52 s) and whether the pipeline cache persists |
+| Static retention of the 6 scenes ≈ 20 MB of textures; dynamic models not measured | Whether the mesa-switch item applies (PR #8 does not mention device lost) |
+| No OOM message in the logs | Whether the launch was in Full RAM (evidence: a title Program ID, not an applet one) |
 
 ---
 
-# 9. Build de diagnóstico v3-diag (2026-12-01)
+# 9. Diagnostic build v3-diag (2026-12-01)
 
-Só instrumentação, sem mudança de comportamento do jogo além da flag de prewarm. Gerado em `dist/v3-diag/PokemonBattleAdvanced/`; nada foi escrito no SD e nada foi testado no console.
+Instrumentation only, no change in game behavior other than the prewarm flag. Generated in `dist/v3-diag/PokemonBattleAdvanced/`; nothing was written to the SD and nothing was tested on the console.
 
-| arquivo | tamanho | sha256 |
+| file | size | sha256 |
 |---|---|---|
 | `PokemonBattleAdvanced.pck` | 594 440 136 B (v2: 594 435 560 B; +4 576 B) | `0b484fa03a85d4de262b2cdec255fe849b58689240c8ed2378d1e2651f62113f` |
-| `PokemonBattleAdvanced.nro` | 91 692 312 B, `cmp` idêntico ao v2 | `9c19c38fc68e25c5f3cbf7a226d81ce029ff615c21a7ba8e0a2293de5bb201d2` |
+| `PokemonBattleAdvanced.nro` | 91 692 312 B, `cmp` identical to v2 | `9c19c38fc68e25c5f3cbf7a226d81ce029ff615c21a7ba8e0a2293de5bb201d2` |
 
-Reprodução: `cp -cR work/port-v2 work/port-v3 && python3 -I tools/apply_v3.py work/port-v3`, depois `godot --headless --path work/port-v3 --import` e `--export-pack "Switch pack" <caminho absoluto>/PokemonBattleAdvanced.pck` (caminho relativo falha: o Godot resolve a partir da pasta do projeto). Diff completo: `work/v3-diag.diff`.
+Reproduction: `cp -cR work/port-v2 work/port-v3 && python3 -I tools/apply_v3.py work/port-v3`, then `godot --headless --path work/port-v3 --import` and `--export-pack "Switch pack" <caminho absoluto>/PokemonBattleAdvanced.pck` (a relative path fails: Godot resolves it from the project folder). Full diff: `work/v3-diag.diff`.
 
-## 9.1 O que mudou
-- `scripts/dbg_tick.gd` (autoload novo `DbgTick`, o último da lista), ativo só com `OS.get_name() == "Switch"` ou `--dbg-tick` (teste no desktop). Cada linha vai ao `logs.txt` (stdout sem buffer) e a `user://dbg_v3.log` (`<app>/data/dbg_v3.log`, regravado a cada boot) com `flush()` por linha:
-  - boot: `[DBG] cfg path=… real=… exists=… load_err=… file_quality=… file_resolution=…` (lê o `settings.cfg` por conta própria) e `[DBG] effective quality=… resolution=… scale3d=… mode3d=… msaa3d=… shadow_atlas=… win=… method=… high=…` (lido um frame depois do `apply_quality`).
-  - a cada 5 s: `[DBG] t_ms= static_mb= peak_mb= tex_mb= vram_mb= buf_mb= objs= prims= draws= fps= nodes= scene= path= env=ssao/ssil/ssr/glow/vfog` e o bloco `effective` de novo.
-  - `[DBG] scene enter|exit name= path=` detectado por quadro (cobre qualquer troca de cena, inclusive título para mundo).
-- `scripts/front/prewarm.gd`: `Prewarm.wanted()` devolve falso, com `[DBG] prewarm skipped t_ms=…`, se existir `user://no_prewarm` ou se `--no-prewarm` estiver nos argumentos.
-- `scripts/transitions.gd`: três `print("[DBG] transition …")`: `go_to` (alvo e spawn), `unload` (nome e path da cena que sai) e `change_scene_to_packed` (path que entra).
-- `project.godot`: uma linha de autoload.
+## 9.1 What changed
+- `scripts/dbg_tick.gd` (new autoload `DbgTick`, the last one in the list), active only with `OS.get_name() == "Switch"` or `--dbg-tick` (desktop test). Each line goes to `logs.txt` (unbuffered stdout) and to `user://dbg_v3.log` (`<app>/data/dbg_v3.log`, rewritten on every boot) with a `flush()` per line:
+  - boot: `[DBG] cfg path=… real=… exists=… load_err=… file_quality=… file_resolution=…` (reads `settings.cfg` on its own) and `[DBG] effective quality=… resolution=… scale3d=… mode3d=… msaa3d=… shadow_atlas=… win=… method=… high=…` (read one frame after `apply_quality`).
+  - every 5 s: `[DBG] t_ms= static_mb= peak_mb= tex_mb= vram_mb= buf_mb= objs= prims= draws= fps= nodes= scene= path= env=ssao/ssil/ssr/glow/vfog` and the `effective` block again.
+  - `[DBG] scene enter|exit name= path=` detected per frame (covers any scene change, including title to world).
+- `scripts/front/prewarm.gd`: `Prewarm.wanted()` returns false, with `[DBG] prewarm skipped t_ms=…`, if `user://no_prewarm` exists or if `--no-prewarm` is in the arguments.
+- `scripts/transitions.gd`: three `print("[DBG] transition …")`: `go_to` (target and spawn), `unload` (name and path of the scene leaving) and `change_scene_to_packed` (path coming in).
+- `project.godot`: one autoload line.
 
-## 9.2 Verificação (macOS, Godot 4.7.2 headless, `HOME` temporário)
-- Importação: saída 0, sem erro de script. Exportação: saída 0, magic `GDPC`.
-- Execução com `--dbg-tick`: a linha `cfg` sem arquivo dá `exists=false load_err=7`, e `effective` dá `quality=1(High) … msaa3d=1 shadow_atlas=4096`. Com um `settings.cfg` de teste `quality=0 resolution=1` (na pasta temporária, apagado depois): `exists=true load_err=0 file_quality=0 file_resolution=1` e `effective quality=0(Low) resolution=1 msaa3d=0 shadow_atlas=1024`. As linhas de tick saem a cada 5 s e batem com o conteúdo de `dbg_v3.log`. No headless os monitores de render valem 0, então os valores reais de VRAM só aparecem no console.
-- Varredura de recursos do novo `.pck` (`tools/make_sweep_list.py` + `tools/sweep_resources.gd`): 19 985 carregamentos, **4 falhas, as mesmas da v2** (`ball_lab.gd`, `move_feel_lab.gd`, `move_lab.gd`, `ui/demo_end_card.gd`); a lista tem uma entrada a mais, `scripts/dbg_tick.gd`. Conjuntos de falhas idênticos (`diff` vazio).
-- **Não verificado:** a flag `no_prewarm` e `--no-prewarm`. No headless `wanted()` sai antes, por `headless`, então o ramo novo não executa no macOS. Só o console confirma (a linha `prewarm skipped` e a ausência de `prewarm start`).
-- **Não verificado:** que o nome `Performance.RENDER_*_MEM_USED` devolva valores úteis no NVK; no pior caso as linhas saem com 0 e `static_mb`/`fps`/`nodes` continuam valendo.
+## 9.2 Verification (macOS, Godot 4.7.2 headless, temporary `HOME`)
+- Import: exit 0, no script error. Export: exit 0, magic `GDPC`.
+- Run with `--dbg-tick`: the `cfg` line without a file gives `exists=false load_err=7`, and `effective` gives `quality=1(High) … msaa3d=1 shadow_atlas=4096`. With a test `settings.cfg` `quality=0 resolution=1` (in the temporary folder, deleted afterwards): `exists=true load_err=0 file_quality=0 file_resolution=1` and `effective quality=0(Low) resolution=1 msaa3d=0 shadow_atlas=1024`. The tick lines come out every 5 s and match the content of `dbg_v3.log`. In headless the render monitors read 0, so the real VRAM values only show on the console.
+- Resource sweep of the new `.pck` (`tools/make_sweep_list.py` + `tools/sweep_resources.gd`): 19 985 loads, **4 failures, the same as v2** (`ball_lab.gd`, `move_feel_lab.gd`, `move_lab.gd`, `ui/demo_end_card.gd`); the list has one more entry, `scripts/dbg_tick.gd`. Identical failure sets (empty `diff`).
+- **Not verified:** the `no_prewarm` flag and `--no-prewarm`. In headless `wanted()` exits earlier, because of `headless`, so the new branch does not run on macOS. Only the console confirms (the `prewarm skipped` line and the absence of `prewarm start`).
+- **Not verified:** that `Performance.RENDER_*_MEM_USED` returns useful values on NVK; in the worst case the lines come out with 0 and `static_mb`/`fps`/`nodes` still hold.
 
-## 9.3 Como testar no console (o dono copia os arquivos)
-Copie `PokemonBattleAdvanced.pck` (e o `.nro`, que não mudou) para `sdmc:/switch/PokemonBattleAdvanced/`, abra segurando R (modo de RAM completa).
+## 9.3 How to test on the console (the owner copies the files)
+Copy `PokemonBattleAdvanced.pck` (and the `.nro`, which did not change) to `sdmc:/switch/PokemonBattleAdvanced/`, open it holding R (full RAM mode).
 
-- **A (normal):** sem `data/no_prewarm`. Para comparar com a v2 use sem `data/settings.cfg` (Alta, padrão); para comparar com a v3cfg mantenha o `settings.cfg` anterior. Deixe o jogo rodar até o crash. Recolha `logs.txt` e `data/dbg_v3.log`.
-- **B (sem prewarm):** crie `sdmc:/switch/PokemonBattleAdvanced/data/no_prewarm` (arquivo vazio, nome exato, sem extensão) e repita a mesma configuração de A. Alternativa: `args.txt` na pasta do app com `-- --no-prewarm`. O log deve ter `[DBG] prewarm skipped` e nenhum `prewarm start`; o título aparece sem a tela de carregamento.
-- Mude uma variável por rodada (A com ou sem `settings.cfg`; B com a mesma escolha de A).
-- Leitura: (1) a linha `cfg`/`effective` do boot prova se o `settings.cfg` foi lido; (2) a série de 5 s mostra se `static_mb`, `vram_mb`, `tex_mb` ou `buf_mb` sobem até o device lost e se o `fps` cai antes; (3) as linhas `scene enter|exit` mostram em que cena e em que ponto da transição cada rodada morre.
+- **A (normal):** without `data/no_prewarm`. To compare with v2 use no `data/settings.cfg` (High, default); to compare with v3cfg keep the previous `settings.cfg`. Let the game run until the crash. Collect `logs.txt` and `data/dbg_v3.log`.
+- **B (no prewarm):** create `sdmc:/switch/PokemonBattleAdvanced/data/no_prewarm` (empty file, exact name, no extension) and repeat the same configuration as A. Alternative: `args.txt` in the app folder with `-- --no-prewarm`. The log must have `[DBG] prewarm skipped` and no `prewarm start`; the title shows up without the loading screen.
+- Change one variable per round (A with or without `settings.cfg`; B with the same choice as A).
+- Reading: (1) the boot `cfg`/`effective` line proves whether `settings.cfg` was read; (2) the 5 s series shows whether `static_mb`, `vram_mb`, `tex_mb` or `buf_mb` climb until the device lost and whether `fps` drops before it; (3) the `scene enter|exit` lines show in which scene and at which point of the transition each round dies.
 
-## 10. v4-mobile: renderer Mobile (gerado em 2026-12-01)
+## 10. v4-mobile: Mobile renderer (generated on 2026-12-01)
 
-### Hipótese e prova
-O log do Switch diz `Vulkan 1.4.354 - Forward+`, mas o jogo foi feito para o renderer Mobile.
+### Hypothesis and proof
+The Switch log says `Vulkan 1.4.354 - Forward+`, but the game was made for the Mobile renderer.
 
-- [FATO] `project.godot` (original recuperado, port-v2 e port-v3) tem `config/features=PackedStringArray("4.7", "Mobile")` na linha 17 e **não tem** `rendering/renderer/rendering_method` (grep em todas as cópias e `rendering_method` ausente nos bytes do `.pck` original). O padrão do motor é `forward_plus`.
-- [FATO] O motor define um override `rendering/renderer/rendering_method.mobile` (valor `mobile`, `main.cpp:2492`, `default_renderer_mobile = "mobile"`), que só vale quando `OS.has_feature("mobile")` é verdadeiro. A feature "Mobile" em `config/features` é só uma etiqueta do editor; não escolhe o renderer.
-- [FATO] No template Switch, `OS_Switch::get_identifier()` devolve `"nintendo_switch"` e `get_name()` devolve `"Switch"` (`platform-overlay/os_switch.cpp:34-39`). `OS::has_feature` casa a etiqueta com `get_identifier()`, então o Switch não reporta `mobile`. Cai em `forward_plus`, como o log mostrou. Um override `rendering_method.switch` também não casaria (a etiqueta seria `nintendo_switch`).
-- [FATO] O template aceita Mobile: `RD_ENABLED` define `renderer_hints = "forward_plus,mobile"` e o README do bavvtm lista "Vulkan Renderer (Mobile & Forward+)". Não rodei o template num Switch.
-- [FATO, Mac] v3 sem argumentos: `Forward+` e `method=forward_plus`. v4 sem argumentos: `Forward Mobile` e `method=mobile`.
+- [FACT] `project.godot` (recovered original, port-v2 and port-v3) has `config/features=PackedStringArray("4.7", "Mobile")` on line 17 and **does not have** `rendering/renderer/rendering_method` (grep in all copies, and `rendering_method` absent from the bytes of the original `.pck`). The engine default is `forward_plus`.
+- [FACT] The engine defines an override `rendering/renderer/rendering_method.mobile` (value `mobile`, `main.cpp:2492`, `default_renderer_mobile = "mobile"`), which only applies when `OS.has_feature("mobile")` is true. The "Mobile" feature in `config/features` is only an editor label; it does not choose the renderer.
+- [FACT] In the Switch template, `OS_Switch::get_identifier()` returns `"nintendo_switch"` and `get_name()` returns `"Switch"` (`platform-overlay/os_switch.cpp:34-39`). `OS::has_feature` matches the label against `get_identifier()`, so the Switch does not report `mobile`. It falls back to `forward_plus`, as the log showed. A `rendering_method.switch` override would not match either (the label would be `nintendo_switch`).
+- [FACT] The template accepts Mobile: `RD_ENABLED` sets `renderer_hints = "forward_plus,mobile"` and the bavvtm README lists "Vulkan Renderer (Mobile & Forward+)". I did not run the template on a Switch.
+- [FACT, Mac] v3 without arguments: `Forward+` and `method=forward_plus`. v4 without arguments: `Forward Mobile` and `method=mobile`.
 
-Conclusão: hipótese confirmada. O jogo roda em Forward+ no Switch (e em qualquer desktop) por falta de `rendering_method` no projeto; o original em Android/iOS usa Mobile pela feature `mobile`.
+Conclusion: hypothesis confirmed. The game runs in Forward+ on the Switch (and on any desktop) because `rendering_method` is missing from the project; the original on Android/iOS uses Mobile through the `mobile` feature.
 
-### Mudanças (2 arquivos, `tools/apply_v4.py` sobre a cópia do port-v3; diff em `work/v4-mobile.diff`)
-1. `project.godot`, seção `[rendering]`: `renderer/rendering_method="mobile"` (base, vale em qualquer plataforma).
-2. `scripts/settings.gd:199`: `default_quality(is_mobile := OS.has_feature("mobile") or OS.get_name() == "Switch")`. Só é chamado em `settings.gd:236`, quando não existe `settings.cfg`. Com o `data/settings.cfg` atual (`quality=0`, `resolution=1`) não muda nada. Não mexi em `mobile_physics()`, no teto de passos de física nem em `render_scale`, que também usam `has_feature("mobile")`, porque alterariam o comportamento.
+### Changes (2 files, `tools/apply_v4.py` over the port-v3 copy; diff in `work/v4-mobile.diff`)
+1. `project.godot`, `[rendering]` section: `renderer/rendering_method="mobile"` (base, applies on any platform).
+2. `scripts/settings.gd:199`: `default_quality(is_mobile := OS.has_feature("mobile") or OS.get_name() == "Switch")`. It is only called at `settings.gd:236`, when there is no `settings.cfg`. With the current `data/settings.cfg` (`quality=0`, `resolution=1`) nothing changes. I did not touch `mobile_physics()`, the physics step cap or `render_scale`, which also use `has_feature("mobile")`, because they would change behavior.
 
-DbgTick e os logs ficam; `[DBG] effective` imprime `method=mobile`. O `.nro` é o mesmo (sha256 `9c19c38f…01d2`).
+DbgTick and the logs stay; `[DBG] effective` prints `method=mobile`. The `.nro` is the same (sha256 `9c19c38f…01d2`).
 
-### Verificação (Mac, sem Switch)
-- Export: `godot --headless --export-pack`, saída 0, 0 erros, magic `GDPC`.
-- `.pck` carregado com `--main-pack`: `Forward Mobile`, `method=mobile`.
-- Varredura (`list-v3.txt`, 19 985 itens): 4 falhas, as mesmas 4 do v3 (`ball_lab.gd`, `move_feel_lab.gd`, `move_lab.gd`, `ui/demo_end_card.gd`, scripts de laboratório não usados). Nenhuma falha nova.
-- Avisos novos no log do Mac: SSAO, SSIL e volumetric fog "só em Forward+". Os três ficam desligados em quality 0, então não têm efeito.
-- Não verificado: boot, shaders e FPS no NVK com Mobile; o passo de shaders do jogo (`water`, `hgss_foliage`) compilar na pipeline Mobile do NVK.
+### Verification (Mac, no Switch)
+- Export: `godot --headless --export-pack`, exit 0, 0 errors, magic `GDPC`.
+- `.pck` loaded with `--main-pack`: `Forward Mobile`, `method=mobile`.
+- Sweep (`list-v3.txt`, 19 985 items): 4 failures, the same 4 as v3 (`ball_lab.gd`, `move_feel_lab.gd`, `move_lab.gd`, `ui/demo_end_card.gd`, unused lab scripts). No new failure.
+- New warnings in the Mac log: SSAO, SSIL and volumetric fog "only in Forward+". All three stay off at quality 0, so they have no effect.
+- Not verified: boot, shaders and FPS on NVK with Mobile; whether the game's shader step (`water`, `hgss_foliage`) compiles in NVK's Mobile pipeline.
 
-### Arquivos
-`dist/v4-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck` (594 440 280 B, sha256 `c8a6aee8001c15f47c40189a89f1b703cb825b4f8501465daf1bf7e16a6975c8`) e o `.nro` inalterado.
+### Files
+`dist/v4-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck` (594 440 280 B, sha256 `c8a6aee8001c15f47c40189a89f1b703cb825b4f8501465daf1bf7e16a6975c8`) and the unchanged `.nro`.
 
-### Teste no console
-Copiar a pasta para `sdmc:/switch/PokemonBattleAdvanced/` (o dono copia). Manter `data/settings.cfg` com `quality=0` e `resolution=1`, **sem** `data/no_prewarm` e sem `args.txt`. Entrar na Pallet Town e esperar 2 minutos. Ler `logs.txt` e `data/dbg_v3.log`:
-1. A linha `Vulkan … - Forward Mobile` (não `Forward+`) e `[DBG] effective … method=mobile`.
-2. Resultado A: passa de 305 s sem device lost (fps estável nos ticks) → o hang era do Forward+ (compute do sky/radiance ou passe só do Forward+). Resultado B: device lost na mesma cena → o culpado não é o renderer; seguir a lista de `docs/PROFILE-MAC.md`. Se o jogo não abrir ou o log mostrar erro de pipeline/shader, copiar `logs.txt` inteiro.
+### Console test
+Copy the folder to `sdmc:/switch/PokemonBattleAdvanced/` (the owner copies it). Keep `data/settings.cfg` with `quality=0` and `resolution=1`, **without** `data/no_prewarm` and without `args.txt`. Enter Pallet Town and wait 2 minutes. Read `logs.txt` and `data/dbg_v3.log`:
+1. The line `Vulkan … - Forward Mobile` (not `Forward+`) and `[DBG] effective … method=mobile`.
+2. Result A: gets past 305 s with no device lost (stable fps in the ticks) → the hang came from Forward+ (sky/radiance compute or a Forward+-only pass). Result B: device lost in the same scene → the culprit is not the renderer; follow the list in `docs/PROFILE-MAC.md`. If the game does not open or the log shows a pipeline/shader error, copy the whole `logs.txt`.

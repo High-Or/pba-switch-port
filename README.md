@@ -6,7 +6,7 @@ An experimental port of the fan game **Pokémon Battle Advanced** (PBA, built wi
 
 **About the game.** Pokémon Battle Advanced is a real-time, HD-2D Pokémon fan prototype based on FireRed/LeafGreen, made by The Daigan. The official page, with downloads and devlogs, is on itch.io: <https://thedaigan.itch.io/pba>. This port currently targets game version **0.9.0** (from v19 on; v6 to v18b were built on 0.6.2a). Support the original author there.
 
-Most documents under `docs/` are written in Portuguese.
+The documents under `docs/` are written in English.
 
 ## What is being done
 

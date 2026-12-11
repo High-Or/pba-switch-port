@@ -1,120 +1,120 @@
-# Testar o PBA no Switch por nxlink (2026-12-02)
+# Testing PBA on the Switch through nxlink (2026-12-02)
 
-Só verificação e roteiro. Nenhum build novo, nada escrito na SD, nada instalado, sem commit. Para compilar o `nxlink.c` usei só `/tmp/pba/nx/tools/out/nxlink` (fora do projeto e do PATH).
+Verification and a test script only. No new build, nothing written to the SD, nothing installed, no commit. To compile `nxlink.c` I used only a scratch folder (outside the project and the PATH).
 
-Marcas: [FATO] visto no código ou no arquivo, com a referência; [FONTE] afirmação de documentação externa; [HIPÓTESE] não verificado.
+Tags: [FACT] seen in the code or in the file, with the reference; [SOURCE] a claim from external documentation; [HYPOTHESIS] not verified.
 
-## Resposta curta
+## Short answer
 
-**Sim, o `.nro` atual já manda stdout/stderr por Wi-Fi sem recompilar.** Não precisa copiar o `.nro` no SD nem reiniciar o Switch para ver o log: basta enviar o `.nro` pelo netloader do hbmenu.
+**Yes, the current `.nro` already sends stdout/stderr over Wi-Fi without recompiling.** There is no need to copy the `.nro` to the SD or restart the Switch to see the log: sending the `.nro` through the hbmenu netloader is enough.
 
-**O `.pck` não vai por nxlink.** Ele precisa estar na SD. Trocar o `.pck` continua exigindo cópia na SD (ou FTP, ver seção "Trocar o .pck").
+**The `.pck` does not go over nxlink.** It must be on the SD. Swapping the `.pck` still requires copying to the SD (or FTP, see the section "Swapping the .pck").
 
-## Q1. O template chama `socketInitializeDefault()` e `nxlinkStdio()`?
+## Q1. Does the template call `socketInitializeDefault()` and `nxlinkStdio()`?
 
-**Sim.** [FATO] `platform-overlay/godot_switch.cpp`, função `main()`, linhas 17–25 (repositório `bavvtm/godot-platform-switch`, branch padrão, lido pelo GitHub):
+**Yes.** [FACT] `platform-overlay/godot_switch.cpp`, function `main()`, lines 17–25 (repository `bavvtm/godot-platform-switch`, default branch, read on GitHub):
 
 ```cpp
 int main(int argc, char *argv[]) {
 	csrngInitialize();
 	socketInitializeDefault();
 	if (nxlinkStdio() < 0) {
-		nx::init_file_logging_from_argv(arg0);   // fallback: <pasta do .nro>/logs.txt
+		nx::init_file_logging_from_argv(arg0);   // fallback: <folder of the .nro>/logs.txt
 	} else {
 		setvbuf(stdout, nullptr, _IONBF, 0);
 		setvbuf(stderr, nullptr, _IONBF, 0);
 	}
 ```
 
-- Sem nxlink, cai em `logs.txt` na pasta do `.nro` (`switch_wrap.cpp:120`, `init_file_logging_from_argv`). É o `logs.txt` que o projeto já lê.
-- `socketExit()` está nas linhas 88 e 144.
-- O commit que usamos é o `30230a14` (BUILD.md). Li o HEAD atual do GitHub, não esse commit exato. [HIPÓTESE] que `godot_switch.cpp` não mudou entre os dois; a Q3 confere o binário.
-- Não há ponto de inserção a propor: já existe.
+- Without nxlink, it falls back to `logs.txt` in the `.nro` folder (`switch_wrap.cpp:120`, `init_file_logging_from_argv`). That is the `logs.txt` the project already reads.
+- `socketExit()` is on lines 88 and 144.
+- The commit we use is `30230a14` (BUILD.md). I read the current HEAD on GitHub, not that exact commit. [HYPOTHESIS] that `godot_switch.cpp` did not change between the two; Q3 checks the binary.
+- There is no insertion point to propose: it already exists.
 
-[FATO] Em `release`, os `TRACE(...)` (`[BOOT] ... ms`, `After Main::setup`) são removidos: `switch_wrap.h:19-23` só os ativa com `DEBUG_ENABLED` ou `ENABLE_NXLINK`. Nenhum dos dois é definido nos nossos builds de release (`detect.py` só define `DEBUG_ENABLED` para `template_debug`; `grep ENABLE_NXLINK` só aparece nos `#if`). Então o nxlink traz o que o jogo imprime (`print`, `push_error`, `[DBG] ...`) e as mensagens do Godot, mas não os `[BOOT]` do template.
+[FACT] In `release`, the `TRACE(...)` calls (`[BOOT] ... ms`, `After Main::setup`) are removed: `switch_wrap.h:19-23` only enables them with `DEBUG_ENABLED` or `ENABLE_NXLINK`. Neither is defined in our release builds (`detect.py` only defines `DEBUG_ENABLED` for `template_debug`; `grep ENABLE_NXLINK` only shows up in the `#if`s). So nxlink brings what the game prints (`print`, `push_error`, `[DBG] ...`) and Godot's messages, but not the template's `[BOOT]` lines.
 
-## Q2. DemoxDev/godot-switch-template contra bavvtm
+## Q2. DemoxDev/godot-switch-template versus bavvtm
 
-Fontes: `README.md`, `docs/porting-notes.md`, `platform/switch/nx_wrap.cpp`, `display_server_switch.cpp` (HEAD).
+Sources: `README.md`, `docs/porting-notes.md`, `platform/switch/nx_wrap.cpp`, `display_server_switch.cpp` (HEAD).
 
-| Ponto | DemoxDev | bavvtm (nosso `.nro`) |
+| Point | DemoxDev | bavvtm (our `.nro`) |
 | --- | --- | --- |
-| `socketInitializeDefault()` + `nxlinkStdio()` | Sim, `nx_wrap.cpp:116-125` | Sim, `godot_switch.cpp:19-20` |
-| Fallback de log no SD | `<pasta>/log.txt`, cada linha com `[ssss.mmm]` desde o boot (`nx_wrap.cpp:31-34`) | `<pasta>/logs.txt`, sem carimbo de tempo |
-| Frame lento | `PROFILE: slow frame N ms` para frame > 100 ms (`display_server_switch.cpp:119`) | Não tem |
-| `mkdir` da pasta do app | Sim | Sim (`ensure_dir`) |
-| Arquivo `gl_selftest` | Sim | Não |
-| Renderer | **Só GLES3 (Compatibility); "The engine binary has no Vulkan"** | Vulkan NVK (Mobile e Forward+) |
-| Pacote | `game.pck` fundido no romfs | `.pck` ao lado do `.nro`, ou fundido |
-| Emulador | Cita Eden para iteração rápida | Não cita |
+| `socketInitializeDefault()` + `nxlinkStdio()` | Yes, `nx_wrap.cpp:116-125` | Yes, `godot_switch.cpp:19-20` |
+| Log fallback on the SD | `<pasta>/log.txt`, each line with `[ssss.mmm]` since boot (`nx_wrap.cpp:31-34`) | `<pasta>/logs.txt`, no timestamp |
+| Slow frame | `PROFILE: slow frame N ms` for frames > 100 ms (`display_server_switch.cpp:119`) | Does not have it |
+| `mkdir` of the app folder | Yes | Yes (`ensure_dir`) |
+| `gl_selftest` file | Yes | No |
+| Renderer | **GLES3 only (Compatibility); "The engine binary has no Vulkan"** | Vulkan NVK (Mobile and Forward+) |
+| Package | `game.pck` fused into the romfs | `.pck` next to the `.nro`, or fused |
+| Emulator | Mentions Eden for fast iteration | Does not mention one |
 
-[FATO] O que dá para aproveitar são duas ideias, não código (o Demox não roda o nosso renderer):
-1. **Carimbo de tempo por linha** no log. Já temos `DbgTick` em GDScript; `Time.get_ticks_msec()` no `print` dá o mesmo sem recompilar.
-2. **`PROFILE: slow frame`**: dá para reproduzir em GDScript com `_process(delta)` e `if delta > 0.1: print(...)`. Os builds de diagnóstico (v3-diag em diante) já medem isso (DEBUG-PERF.md); não confirmei se já imprimem o limiar de 100 ms.
+[FACT] What can be reused are two ideas, not code (Demox does not run our renderer):
+1. **Timestamp per line** in the log. We already have `DbgTick` in GDScript; `Time.get_ticks_msec()` in the `print` gives the same without recompiling.
+2. **`PROFILE: slow frame`**: can be reproduced in GDScript with `_process(delta)` and `if delta > 0.1: print(...)`. The diagnostic builds (v3-diag onward) already measure this (DEBUG-PERF.md); I did not confirm whether they already print the 100 ms threshold.
 
-Para o nxlink em si, a bavvtm faz o mesmo que o Demox. [FONTE] O próprio README da bavvtm credita o Demox pelas referências de shims POSIX.
+For nxlink itself, bavvtm does the same as Demox. [SOURCE] bavvtm's own README credits Demox for the POSIX shim references.
 
-## Q3. O `.nro` atual já tem nxlink?
+## Q3. Does the current `.nro` already have nxlink?
 
-**Sim.** [FATO] `dist/PokemonBattleAdvanced/PokemonBattleAdvanced.nro`, sha256 `9c19c38fc68e25c5f3cbf7a226d81ce029ff615c21a7ba8e0a2293de5bb201d2` (igual ao de v2…v7b; todos reutilizam este `.nro`).
+**Yes.** [FACT] `dist/PokemonBattleAdvanced/PokemonBattleAdvanced.nro`, sha256 `9c19c38fc68e25c5f3cbf7a226d81ce029ff615c21a7ba8e0a2293de5bb201d2` (same as v2…v7b; all of them reuse this `.nro`).
 
-- `strings -a … | grep -F _NXLINK_` acha **1** ocorrência, em sequência com `soc:`, `_NXLINK_`, `stdnull`, `sdmc` (offset de strings 305259–305263). É o texto de `nxlinkSetup`/`nxlinkStdio` e dos devoptabs da libnx.
-- [FATO] Código da libnx (`nx/source/runtime/nxlink.c`, 23 linhas): `nxlinkSetup()` procura em `__system_argv[argc-1]` uma string de 16 caracteres com `_NXLINK_` na posição 8 (8 dígitos hex do IP do Mac + `_NXLINK_`), e guarda o IP em `__nxlink_host`.
-- Strings do nosso código no binário: `logs.txt` (1), `args.txt` (2), `CPU-Boost (1785` (1), `romfs:/game.pck` (1). `[BOOT]` e `After Main::setup`: 0 (esperado em release, ver Q1). Isso bate com o `godot_switch.cpp` lido e indica que o `.nro` vem desse código.
-- O binário é stripped: `nxlinkStdio` e `socketInitializeDefault` não aparecem como nome de símbolo. As strings de serviço (`bsd:u`, `nifm`) também não aparecem em `strings`; a libnx as guarda em campos de 8 bytes que `strings` não separa. [HIPÓTESE] que a ausência não prova nada. A prova é: o código-fonte chama as duas funções incondicionalmente e `_NXLINK_` está no binário.
-- Não rodei o `.nro`. Só o teste no Switch confirma o stdout chegando.
+- `strings -a … | grep -F _NXLINK_` finds **1** occurrence, in sequence with `soc:`, `_NXLINK_`, `stdnull`, `sdmc` (string offsets 305259–305263). It is the text of `nxlinkSetup`/`nxlinkStdio` and of the libnx devoptabs.
+- [FACT] libnx code (`nx/source/runtime/nxlink.c`, 23 lines): `nxlinkSetup()` looks in `__system_argv[argc-1]` for a 16-character string with `_NXLINK_` at position 8 (8 hex digits of the Mac's IP + `_NXLINK_`), and stores the IP in `__nxlink_host`.
+- Strings from our code in the binary: `logs.txt` (1), `args.txt` (2), `CPU-Boost (1785` (1), `romfs:/game.pck` (1). `[BOOT]` and `After Main::setup`: 0 (expected in release, see Q1). This matches the `godot_switch.cpp` I read and indicates the `.nro` comes from that code.
+- The binary is stripped: `nxlinkStdio` and `socketInitializeDefault` do not appear as symbol names. The service strings (`bsd:u`, `nifm`) also do not appear in `strings`; libnx stores them in 8-byte fields that `strings` does not split. [HYPOTHESIS] that their absence proves nothing. The proof is: the source code calls both functions unconditionally and `_NXLINK_` is in the binary.
+- I did not run the `.nro`. Only the test on the Switch confirms stdout arriving.
 
-## Q4. `nxlink` no Mac
+## Q4. `nxlink` on the Mac
 
-- [FATO] devkitPro não está em `/opt/devkitpro`; `nxlink` não está no PATH; `brew search nxlink` e `brew search devkitpro` não acham pacote do nxlink (só nomes parecidos sem relação).
-- [FATO] O `nxlink` vem de `switchbrew/switch-tools` (`src/nxlink.c`, 734 linhas). Dependência real: **zlib** (`#include <zlib.h>`) e os headers POSIX de socket. Ele usa `getopt_long` e `poll`. No macOS 27 com Command Line Tools, o zlib do SDK basta.
-- [FATO] **Compilei sozinho, num diretório temporário, sem instalar nada:**
+- [FACT] devkitPro is not in `/opt/devkitpro`; `nxlink` is not in the PATH; `brew search nxlink` and `brew search devkitpro` find no nxlink package (only similar, unrelated names).
+- [FACT] `nxlink` comes from `switchbrew/switch-tools` (`src/nxlink.c`, 734 lines). Real dependency: **zlib** (`#include <zlib.h>`) and the POSIX socket headers. It uses `getopt_long` and `poll`. On macOS 27 with the Command Line Tools, the SDK's zlib is enough.
+- [FACT] **I compiled it by itself, in a scratch folder, without installing anything:**
 
   ```
-  mkdir -p /tmp/pba/nx/tools/out
-  cc -O2 -o /tmp/pba/nx/tools/out/nxlink /tmp/pba/nx/tools/nxlink.c -lz
+  mkdir -p <scratch>/out
+  cc -O2 -o <scratch>/out/nxlink <scratch>/nxlink.c -lz
   ```
 
-  Resultado: 1 aviso (`-Wpointer-sign` em `getsockopt`, linha 126), sem erro, binário Mach-O arm64 de 53 416 B; `nxlink --help` imprime a ajuda. O caminho `/tmp/pba/...` pode sumir; para repetir, baixe `https://raw.githubusercontent.com/switchbrew/switch-tools/master/src/nxlink.c` e rode o `cc` acima numa pasta nova.
-- Não precisa de devkitPro, autotools nem Docker. O `configure.ac` do switch-tools exige zlib e lz4, mas o lz4 serve a outras ferramentas do pacote (`nxlink.c` só inclui `zlib.h`).
-- [HIPÓTESE] Alternativa sem compilar: o Docker (colima) com a imagem `devkitpro/devkita64` já tem `nxlink` em `/opt/devkitpro/tools/bin`, mas o container teria de estar na mesma rede do Mac para o `-s` (o Switch conecta de volta ao IP do Mac na porta 28771). Fica mais frágil que compilar; colima está parado neste momento (`docker ps` não conecta).
-- [FATO] Opções do `nxlink`: `-a <ip>` (endereço do Switch; sem ele faz broadcast), `-r <n>` tentativas, `-p <caminho>`, `--args <texto>`, `-s` (depois do envio, abre servidor TCP na porta 28771 e imprime o stdout).
-- Rede: o Mac e o Switch na mesma rede; porta TCP 28771 de entrada no Mac. [HIPÓTESE] o firewall do macOS pergunta na primeira execução; se estiver ligado, permitir o `nxlink`.
+  Result: 1 warning (`-Wpointer-sign` in `getsockopt`, line 126), no error, a 53 416 B arm64 Mach-O binary; `nxlink --help` prints the help. The scratch copy may disappear; to repeat, download `https://raw.githubusercontent.com/switchbrew/switch-tools/master/src/nxlink.c` and run the `cc` above in a new folder.
+- It needs no devkitPro, autotools or Docker. switch-tools' `configure.ac` requires zlib and lz4, but lz4 serves other tools in the package (`nxlink.c` only includes `zlib.h`).
+- [HYPOTHESIS] Alternative without compiling: Docker (colima) with the `devkitpro/devkita64` image already has `nxlink` in `/opt/devkitpro/tools/bin`, but the container would have to be on the same network as the Mac for `-s` (the Switch connects back to the Mac's IP on port 28771). That is more fragile than compiling; colima is stopped right now (`docker ps` does not connect).
+- [FACT] `nxlink` options: `-a <ip>` (the Switch's address; without it, it broadcasts), `-r <n>` retries, `-p <caminho>`, `--args <texto>`, `-s` (after sending, opens a TCP server on port 28771 and prints stdout).
+- Network: the Mac and the Switch on the same network; inbound TCP port 28771 on the Mac. [HYPOTHESIS] the macOS firewall asks on the first run; if it is on, allow `nxlink`.
 
-## Q5. Como o nxlink trata o `.pck`, `user://` e `args.txt`
+## Q5. How nxlink handles the `.pck`, `user://` and `args.txt`
 
-**O `nxlink` envia um arquivo só, o `.nro`.** [FATO] `nxlink.c:551` usa `argv[optind++]` como único arquivo. No lado do Switch, `netloader.c:418-426` aceita `.nro`; qualquer outra extensão cai em "fileassoc" e dá `File-extension/filename not recognized` se não houver associação. Logo, o `.pck` (352 MB na v1, 594 MB na v2+) **tem de estar na SD**. O `.nro` comprime para cerca de 33 MB (zlib nível 6, medido em memória no Mac); o nxlink envia o fluxo comprimido. [HIPÓTESE] 20 a 60 s por envio em Wi-Fi comum.
+**`nxlink` sends a single file, the `.nro`.** [FACT] `nxlink.c:551` uses `argv[optind++]` as the only file. On the Switch side, `netloader.c:418-426` accepts `.nro`; any other extension falls into "fileassoc" and gives `File-extension/filename not recognized` if there is no association. So the `.pck` (352 MB on v1, 594 MB on v2+) **must be on the SD**. The `.nro` compresses to about 33 MB (zlib level 6, measured in memory on the Mac); nxlink sends the compressed stream. [HYPOTHESIS] 20 to 60 s per send on ordinary Wi-Fi.
 
-**Onde o `.nro` cai.** [FATO] `netloader.c:408`: `"%s/%s", menuGetRootPath(), filepath`, e `menu.c:436` define `rootPath` como `<sdmc:>/switch`.
-- Sem `-p`: o nxlink manda só o nome do arquivo, então cai em **`sdmc:/switch/PokemonBattleAdvanced.nro`**.
-- Com `-p pasta/arquivo.nro`: cai em `sdmc:/switch/pasta/arquivo.nro`.
-- [FATO] **Armadilha do `-p`:** em `nxlink.c:582-593` o teste `basepath[strlen(basepath)] == '/'` lê o terminador `\0`, nunca é verdadeiro. O valor de `-p` é usado **como caminho completo, com o nome do arquivo**. `-p PokemonBattleAdvanced/` com barra no fim não acrescenta o nome. Use `-p PokemonBattleAdvanced/PokemonBattleAdvanced.nro`.
-- [FATO] O netloader **não cria pastas** (`netloader.c`: nenhum `mkdir`; `open(filepath, O_CREAT|O_WRONLY…)` falha com `ENOENT` se a pasta não existe). `sdmc:/switch/PokemonBattleAdvanced/` já existe na instalação atual.
-- [FATO] O hbmenu passa o caminho do `.nro` como `argv[0]` (`netloader.c:420`, `launchAddArg(ad, me->path)`) e o IP do Mac como último argumento (`_NXLINK_`), que a libnx retira antes do `main`.
+**Where the `.nro` lands.** [FACT] `netloader.c:408`: `"%s/%s", menuGetRootPath(), filepath`, and `menu.c:436` defines `rootPath` as `<sdmc:>/switch`.
+- Without `-p`: nxlink sends only the file name, so it lands in **`sdmc:/switch/PokemonBattleAdvanced.nro`**.
+- With `-p pasta/arquivo.nro`: it lands in `sdmc:/switch/pasta/arquivo.nro`.
+- [FACT] **The `-p` trap:** in `nxlink.c:582-593` the test `basepath[strlen(basepath)] == '/'` reads the `\0` terminator and is never true. The `-p` value is used **as the full path, including the file name**. `-p PokemonBattleAdvanced/` with a trailing slash does not append the name. Use `-p PokemonBattleAdvanced/PokemonBattleAdvanced.nro`.
+- [FACT] The netloader **does not create folders** (`netloader.c`: no `mkdir`; `open(filepath, O_CREAT|O_WRONLY…)` fails with `ENOENT` if the folder does not exist). `sdmc:/switch/PokemonBattleAdvanced/` already exists in the current install.
+- [FACT] hbmenu passes the `.nro` path as `argv[0]` (`netloader.c:420`, `launchAddArg(ad, me->path)`) and the Mac's IP as the last argument (`_NXLINK_`), which libnx strips before `main`.
 
-**Como o jogo acha o `.pck`.** [FATO] `OS_Switch::set_executable_path(argv[0])` (`godot_switch.cpp:104`); o Godot procura `<nome-base>.pck` ao lado do executável, e `get_app_dir_from_argv` (`switch_wrap.cpp:97-118`) tira o nome do arquivo de `argv[0]`. Com `-p PokemonBattleAdvanced/PokemonBattleAdvanced.nro`:
+**How the game finds the `.pck`.** [FACT] `OS_Switch::set_executable_path(argv[0])` (`godot_switch.cpp:104`); Godot looks for `<nome-base>.pck` next to the executable, and `get_app_dir_from_argv` (`switch_wrap.cpp:97-118`) strips the file name from `argv[0]`. With `-p PokemonBattleAdvanced/PokemonBattleAdvanced.nro`:
 
-| Item | Caminho |
+| Item | Path |
 | --- | --- |
-| `.nro` enviado | `sdmc:/switch/PokemonBattleAdvanced/PokemonBattleAdvanced.nro` |
-| `.pck` esperado (já na SD) | `sdmc:/switch/PokemonBattleAdvanced/PokemonBattleAdvanced.pck` |
-| `user://` | `sdmc:/switch/PokemonBattleAdvanced/data` (`os_switch.cpp:106-125`: `get_user_data_dir` = pasta do executável + `/data`) |
-| `args.txt` | `sdmc:/switch/PokemonBattleAdvanced/args.txt` (`switch_wrap.cpp:167-184`: lê `<pasta>/args.txt` e, se vazio, `romfs:/args.txt`) |
-| `logs.txt` (só sem nxlink) | `sdmc:/switch/PokemonBattleAdvanced/logs.txt` |
+| `.nro` sent | `sdmc:/switch/PokemonBattleAdvanced/PokemonBattleAdvanced.nro` |
+| expected `.pck` (already on the SD) | `sdmc:/switch/PokemonBattleAdvanced/PokemonBattleAdvanced.pck` |
+| `user://` | `sdmc:/switch/PokemonBattleAdvanced/data` (`os_switch.cpp:106-125`: `get_user_data_dir` = executable folder + `/data`) |
+| `args.txt` | `sdmc:/switch/PokemonBattleAdvanced/args.txt` (`switch_wrap.cpp:167-184`: reads `<pasta>/args.txt` and, if empty, `romfs:/args.txt`) |
+| `logs.txt` (only without nxlink) | `sdmc:/switch/PokemonBattleAdvanced/logs.txt` |
 
-Isso é o **mesmo layout da instalação atual**: saves, `key_bindings.cfg` e cache continuam onde estão. O `args.txt` fica como está (tokens separados por espaço ou linha; `#` abre comentário).
+This is the **same layout as the current install**: saves, `key_bindings.cfg` and cache stay where they are. `args.txt` stays as it is (tokens separated by spaces or lines; `#` starts a comment).
 
-Sem `-p`, o `.nro` cai em `sdmc:/switch/`, o jogo procura `sdmc:/switch/PokemonBattleAdvanced.pck` (não existe), e `user://` vira `sdmc:/switch/data`, com saves novos e vazios. **Use sempre o `-p`.**
+Without `-p`, the `.nro` lands in `sdmc:/switch/`, the game looks for `sdmc:/switch/PokemonBattleAdvanced.pck` (does not exist), and `user://` becomes `sdmc:/switch/data`, with new, empty saves. **Always use `-p`.**
 
-[FATO] Os argumentos que o nxlink passa depois do nome do `.nro` (ou em `--args`) entram como argv do jogo e `build_setup_args` os repassa ao `Main::setup` antes dos do `args.txt` (`switch_wrap.cpp:240-243`). Dá para passar `--main-pack` ou uma cena sem editar o `args.txt`. [HIPÓTESE] não testado no console.
+[FACT] The arguments nxlink passes after the `.nro` name (or in `--args`) become the game's argv, and `build_setup_args` passes them to `Main::setup` before those from `args.txt` (`switch_wrap.cpp:240-243`). You can pass `--main-pack` or a scene without editing `args.txt`. [HYPOTHESIS] not tested on the console.
 
-## Q6. Perfil de clock pelo netloader
+## Q6. Clock profile through the netloader
 
-- [FATO] Nos logs do projeto, o processo é `Program ID 0100152000022000`, `Process Name hbloader` (DEBUG-DEVICE-LOST.md §8.1). Esse é o title ID do Mario Kart 8 Deluxe; o dono já usa o perfil 918/230/1065 (CPU/GPU/MEM em MHz) para ele. [FONTE] o mapeamento do ID para o MK8D vem do conhecimento do dono e da lista da Switchbrew; não o conferi hoje.
-- [FONTE] O sys-clk escolhe o perfil pelo title ID do aplicativo em primeiro plano, em `/config/sys-clk/config.ini`, seção `[<TitleID>]`, com chaves `docked_cpu/gpu/mem`, `handheld_cpu/gpu/mem` e variantes `handheld_charging_*` (README do sys-clk, `retronx-team/sys-clk`). Frequências em MHz, ajustadas ao valor suportado mais próximo.
-- [HIPÓTESE, bem apoiada] O netloader **não muda o título**: o hbmenu roda dentro do processo `hbloader` do título "emprestado" (o do takeover) e o hbloader encadeia o próximo `.nro` no mesmo processo. Logo, `.nro` enviado por nxlink herda o title ID do hbmenu, e o perfil do sys-clk desse título continua valendo. Não vi isso documentado numa linha única; confirme no console (item 5 do roteiro).
-- Para manter o perfil rápido: abrir o hbmenu **em modo título pelo mesmo jogo de sempre** (segurar R ao abrir esse jogo) e usar o netloader dali. Se o dono abrir o hbmenu pelo Álbum (applet), o processo é outro e o jogo não abre por falta de RAM (README do dist e da bavvtm).
-- Config (exemplo; os valores são os que o dono já usa, a seção deve ser o ID do jogo que ele usa de takeover):
+- [FACT] In the project's logs, the process is `Program ID 0100152000022000`, `Process Name hbloader` (DEBUG-DEVICE-LOST.md §8.1). That is the title ID of Mario Kart 8 Deluxe; the owner already uses the 918/230/1065 profile (CPU/GPU/MEM in MHz) for it. [SOURCE] the mapping of the ID to MK8D comes from the owner's knowledge and from the Switchbrew list; I did not check it today.
+- [SOURCE] sys-clk chooses the profile by the title ID of the foreground application, in `/config/sys-clk/config.ini`, section `[<TitleID>]`, with the keys `docked_cpu/gpu/mem`, `handheld_cpu/gpu/mem` and `handheld_charging_*` variants (sys-clk README, `retronx-team/sys-clk`). Frequencies in MHz, adjusted to the nearest supported value.
+- [HYPOTHESIS, well supported] The netloader **does not change the title**: hbmenu runs inside the `hbloader` process of the "borrowed" title (the takeover one) and hbloader chains the next `.nro` in the same process. So a `.nro` sent through nxlink inherits hbmenu's title ID, and that title's sys-clk profile still applies. I did not see this documented in a single line; confirm it on the console (item 5 of the script).
+- To keep the fast profile: open hbmenu **in title mode through the same game as always** (hold R when opening that game) and use the netloader from there. If the owner opens hbmenu from the Album (applet), the process is a different one and the game does not open for lack of RAM (dist README and bavvtm README).
+- Config (example; the values are the ones the owner already uses, the section must be the ID of the game they use for takeover):
 
   ```
   [0100152000022000]
@@ -126,84 +126,84 @@ Sem `-p`, o `.nro` cai em `sdmc:/switch/`, o jogo procura `sdmc:/switch/PokemonB
   handheld_mem=1065
   ```
 
-  [FONTE] O README do sys-clk limita o clock de GPU em modo portátil a 460 MHz (614 MHz no Mariko) e mem/CPU não têm limite; 230 MHz de GPU está dentro do limite. Não edite o `config.ini` sem o dono pedir; é arquivo do console.
-- [FATO] O jogo pede `appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad)` no início (`godot_switch.cpp`, "CPU-Boost (1785 MHz)"), e o `.nro` contém essa string. Isso vale durante o carregamento, independente do sys-clk.
+  [SOURCE] The sys-clk README caps the GPU clock in handheld mode at 460 MHz (614 MHz on Mariko), and mem/CPU have no cap; 230 MHz of GPU is within the limit. Do not edit `config.ini` unless the owner asks; it is a console file.
+- [FACT] The game requests `appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad)` at startup (`godot_switch.cpp`, "CPU-Boost (1785 MHz)"), and the `.nro` contains that string. This applies during loading, independently of sys-clk.
 
-## Q7. Emuladores no Mac
+## Q7. Emulators on the Mac
 
-- [FONTE] **Eden** (`eden-emu.dev`): "available for Linux, Windows, macOS, Android"; o repositório (`git.eden-emu.dev/eden-emu/eden`) tem commit de 2026-11-30 "Add a macOS cross toolchain (#4835)". Compila para macOS; não confirmei o desempenho nem a GPU usada.
-- [FONTE] **Ryubing/Ryujinx** (`ryujinx.app`): "macOS: Only Apple Silicon Macs are properly supported". O README do repositório cita Vulkan/Metal via MoltenVK, "macOS Big Sur (Apple Silicon)" como requisito mínimo.
-- [FONTE] O Demox diz ter testado o template "in the Eden emulator" e usa o Eden para iteração rápida, mas só com **GLES3**. Nas notas: "Runs the real guest Mesa, so GL behavior matches the console; GPU and CPU speed do not". O Eden registra erros de tradução de shader que o console não tem.
-- **Não achei nenhum relato de um `.nro` com Vulkan/NVK (o nosso caso) rodando em Eden ou Ryubing.** O NVK da libnx/mesa-switch fala com o `nvdrv` do Horizon (nvmap, nvgpu: GPFIFO, canais, compute). [HIPÓTESE] os emuladores implementam o subconjunto de ioctls que os jogos comerciais usam, e o NVK pode usar outros; o resultado só se sabe testando. Se o Vulkan falhar no emulador, isso não prova nada sobre o console.
-- [HIPÓTESE] Mesmo se rodasse, o valor seria de lógica (menus, scripts, fluxo de cenas), não de desempenho: o próprio Demox avisa que "its timings are not representative". Já existe PROFILE-MAC.md para o custo relativo CPU/GPU no Mac, e o Godot nativo no Mac cobre a lógica sem emulador.
-- Não pesquisei fóruns nem issues (a busca web do ambiente estava indisponível e a API de issues do GitHub não cobre os repositórios hospedados fora do GitHub). Lacuna declarada.
+- [SOURCE] **Eden** (`eden-emu.dev`): "available for Linux, Windows, macOS, Android"; the repository (`git.eden-emu.dev/eden-emu/eden`) has a commit from 2026-11-30 "Add a macOS cross toolchain (#4835)". It compiles for macOS; I did not confirm the performance or the GPU used.
+- [SOURCE] **Ryubing/Ryujinx** (`ryujinx.app`): "macOS: Only Apple Silicon Macs are properly supported". The repository README cites Vulkan/Metal via MoltenVK, "macOS Big Sur (Apple Silicon)" as the minimum requirement.
+- [SOURCE] Demox says they tested the template "in the Eden emulator" and uses Eden for fast iteration, but only with **GLES3**. In the notes: "Runs the real guest Mesa, so GL behavior matches the console; GPU and CPU speed do not". Eden logs shader translation errors that the console does not have.
+- **I found no report of a `.nro` with Vulkan/NVK (our case) running on Eden or Ryubing.** The libnx/mesa-switch NVK talks to Horizon's `nvdrv` (nvmap, nvgpu: GPFIFO, channels, compute). [HYPOTHESIS] the emulators implement the subset of ioctls that commercial games use, and NVK may use others; the result is only known by testing. If Vulkan fails on the emulator, that proves nothing about the console.
+- [HYPOTHESIS] Even if it ran, the value would be for logic (menus, scripts, scene flow), not for performance: Demox themselves warn that "its timings are not representative". PROFILE-MAC.md already exists for the relative CPU/GPU cost on the Mac, and native Godot on the Mac covers the logic without an emulator.
+- I did not search forums or issues (the environment's web search was unavailable and the GitHub issues API does not cover repositories hosted outside GitHub). Declared gap.
 
-## Roteiro para o dono (comandos exatos)
+## Script for the owner (exact commands)
 
-Antes, uma vez:
+Before, once:
 
-1. **Compilar o nxlink no Mac** (um arquivo, sem instalar nada; pasta nova):
+1. **Compile nxlink on the Mac** (one file, nothing installed; a new folder of your choice, `<tools-dir>`):
    ```
-   mkdir -p ~/switch-ports/tools-nxlink && cd ~/switch-ports/tools-nxlink
+   mkdir -p <tools-dir> && cd <tools-dir>
    curl -sL -o nxlink.c https://raw.githubusercontent.com/switchbrew/switch-tools/master/src/nxlink.c
    cc -O2 -o nxlink nxlink.c -lz
    ./nxlink --help
    ```
-   O aviso `-Wpointer-sign` é esperado. (Eu já compilei uma cópia em `/tmp/pba/nx/tools/out/nxlink`, mas `/tmp` pode ser limpo.)
-2. **Garantir o `.pck` na SD** em `sdmc:/switch/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, da versão que quer testar (como hoje). O `.nro` que já está lá pode ficar; o netloader o substitui.
-3. Descobrir o IP do Switch: Configurações > Internet > Status da conexão. Mac e Switch na mesma rede.
+   The `-Wpointer-sign` warning is expected. (I already compiled a copy in a scratch folder, but it may be cleaned up.)
+2. **Make sure the `.pck` is on the SD** at `sdmc:/switch/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, from the version you want to test (as today). The `.nro` already there can stay; the netloader replaces it.
+3. Find the Switch's IP: System Settings > Internet > Connection Status. Mac and Switch on the same network.
 
-A cada teste (sem reiniciar o Switch):
+For each test (without restarting the Switch):
 
-4. **No Switch:** abra o jogo de takeover **segurando R** até aparecer o hbmenu (modo título; mesmo caminho de sempre, para manter o perfil do sys-clk). Pressione **Y** (rótulo "NetLoader" no canto da tela). A tela mostra "NetLoader active" com o IP do Switch e a porta 28280.
-5. **No Mac**, na pasta do `nxlink`:
+4. **On the Switch:** open the takeover game **holding R** until hbmenu appears (title mode; the same path as always, to keep the sys-clk profile). Press **Y** ("NetLoader" label in the corner of the screen). The screen shows "NetLoader active" with the Switch's IP and port 28280.
+5. **On the Mac**, in the `nxlink` folder (`<repo>` is the root of this repository):
    ```
-   cd ~/switch-ports/tools-nxlink
-   ./nxlink -a <IP-do-Switch> -s -p PokemonBattleAdvanced/PokemonBattleAdvanced.nro ~/switch-ports/pokemon-battle-advanced/dist/PokemonBattleAdvanced/PokemonBattleAdvanced.nro 2>&1 | tee ~/switch-ports/pokemon-battle-advanced/work/nxlink-$(date +%H%M%S).log
+   cd <tools-dir>
+   ./nxlink -a <IP-do-Switch> -s -p PokemonBattleAdvanced/PokemonBattleAdvanced.nro <repo>/dist/PokemonBattleAdvanced/PokemonBattleAdvanced.nro 2>&1 | tee <repo>/work/nxlink-$(date +%H%M%S).log
    ```
-   - `-a` dispensa o broadcast. `-p …` mantém o layout atual (ver Q5). `-s` abre o servidor e mostra o stdout. O `tee` guarda o log.
-   - Se o macOS perguntar sobre conexões de entrada, permita.
-   - O envio leva de dezenas de segundos (≈33 MB comprimidos). O Switch inicia o jogo sozinho ao terminar.
-6. O boot continua demorando uns 20 s de tela preta (shaders). O stdout aparece no Mac durante o boot.
-7. **Para encerrar:** feche o jogo no Switch (HOME) ou `Ctrl+C` no Mac. Para nova rodada, volte ao passo 4 (R no jogo de takeover, Y). Não precisa reiniciar o console nem tirar a SD.
+   - `-a` skips the broadcast. `-p …` keeps the current layout (see Q5). `-s` opens the server and shows stdout. `tee` keeps the log.
+   - If macOS asks about incoming connections, allow them.
+   - The send takes tens of seconds (≈33 MB compressed). The Switch starts the game by itself when it finishes.
+6. The boot still takes about 20 s of black screen (shaders). stdout appears on the Mac during the boot.
+7. **To stop:** close the game on the Switch (HOME) or `Ctrl+C` on the Mac. For a new round, go back to step 4 (R on the takeover game, Y). There is no need to restart the console or remove the SD.
 
-Conferências no primeiro teste (cada uma é uma hipótese até acontecer):
-- (a) as linhas `CPU-Boost (1785 MHz) at main start: success` e os `[DBG] ...` aparecem no Mac;
-- (b) saves e config continuam os de antes (`user://` em `…/PokemonBattleAdvanced/data`); se vierem vazios, o `-p` ficou errado;
-- (c) o desempenho bate com o das rodadas em que o `.nro` foi aberto direto pelo hbmenu (perfil do sys-clk herdado);
-- (d) se não aparecer nada no Mac, o `logs.txt` na SD ainda terá o log (o fallback do código).
+Checks on the first test (each one is a hypothesis until it happens):
+- (a) the lines `CPU-Boost (1785 MHz) at main start: success` and the `[DBG] ...` lines appear on the Mac;
+- (b) saves and config are the same as before (`user://` in `…/PokemonBattleAdvanced/data`); if they come up empty, the `-p` was wrong;
+- (c) performance matches the rounds in which the `.nro` was opened directly from hbmenu (inherited sys-clk profile);
+- (d) if nothing appears on the Mac, the `logs.txt` on the SD will still have the log (the code's fallback).
 
-### Trocar o `.pck`
+### Swapping the `.pck`
 
-O nxlink não envia `.pck`. Opções, da menos para a mais trabalhosa:
-- Copiar para a SD, como hoje (leitor de cartão ou USB-MTP do DBI/hbmenu). Sem reiniciar o Switch não é possível trocar a SD com o jogo aberto; feche o jogo antes.
-- [HIPÓTESE] Um servidor FTP no Switch (por exemplo sys-ftpd-light, ou o ftpd como homebrew) permitiria enviar o `.pck` por Wi-Fi sem tirar a SD. Não pesquisado nem testado; 594 MB por Wi-Fi leva minutos.
-- Evitar trocar o `.pck`: se a mudança for só de GDScript pequeno, [HIPÓTESE] dá para carregar um pacote adicional pequeno por `--main-pack`/`args.txt`, mas isso muda o fluxo de build e **exige decisão do dono**; não proponho agora.
+nxlink does not send a `.pck`. Options, from least to most work:
+- Copy it to the SD, as today (card reader or DBI/hbmenu USB-MTP). Without restarting the Switch it is not possible to swap the SD with the game open; close the game first.
+- [HYPOTHESIS] An FTP server on the Switch (for example sys-ftpd-light, or ftpd as homebrew) would allow sending the `.pck` over Wi-Fi without removing the SD. Not researched or tested; 594 MB over Wi-Fi takes minutes.
+- Avoid swapping the `.pck`: if the change is only a small GDScript one, [HYPOTHESIS] a small additional pack could be loaded through `--main-pack`/`args.txt`, but that changes the build flow and **requires the owner's decision**; I am not proposing it now.
 
-## O que exigiria recompilar o `.nro`
+## What would require recompiling the `.nro`
 
-Nada é obrigatório para o roteiro acima. Melhorias opcionais, todas no mesmo `template`, com esforço estimado [HIPÓTESE]:
+Nothing is required for the script above. Optional improvements, all in the same `template`, with estimated effort [HYPOTHESIS]:
 
-| Mudança | Onde | Esforço |
+| Change | Where | Effort |
 | --- | --- | --- |
-| Carimbo de tempo por linha no stdout/log (como o Demox) | `switch_wrap.cpp`, `_log_write_cb` e o ramo `else` de `main()` (hoje só `setvbuf` unbuffered) | Pequeno: poucas linhas; rebuild de 1 arquivo + link. No clone/volume `pba-work` e no ambiente Docker de `build-env` |
-| `PROFILE: slow frame` (>100 ms) em C++ | `OS_Switch::run()` (`os_switch.cpp`), no laço `Main::iteration()` | Pequeno, mas o equivalente em GDScript já resolve |
-| Ligar `ENABLE_NXLINK` para ter os `[BOOT] ... ms` em release | `detect.py` (`CPPDEFINES`) | Pequeno; recompila tudo que inclui `switch_wrap.h`: o link final de 91 MB |
-| Template `debug` | `./build.sh godot debug` | Médio a grande: só o `release` foi compilado (BUILD.md fase 2), o debug não; Docker/colima precisa subir (8 CPU, 12 GiB) e o build do Godot leva muito mais tempo que o link |
+| Timestamp per line in stdout/log (like Demox) | `switch_wrap.cpp`, `_log_write_cb` and the `else` branch of `main()` (today only unbuffered `setvbuf`) | Small: a few lines; rebuild of 1 file + link. In the `pba-work` clone/volume and in the `build-env` Docker environment |
+| `PROFILE: slow frame` (>100 ms) in C++ | `OS_Switch::run()` (`os_switch.cpp`), in the `Main::iteration()` loop | Small, but the GDScript equivalent already solves it |
+| Turn on `ENABLE_NXLINK` to get the `[BOOT] ... ms` lines in release | `detect.py` (`CPPDEFINES`) | Small; recompiles everything that includes `switch_wrap.h`: the final 91 MB link |
+| `debug` template | `./build.sh godot debug` | Medium to large: only `release` was compiled (BUILD.md phase 2), not debug; Docker/colima has to come up (8 CPU, 12 GiB) and the Godot build takes much longer than the link |
 
-Qualquer rebuild exige causa provada antes. Nenhum deles é necessário para ver o stdout.
+Any rebuild requires a proven cause first. None of them is needed to see stdout.
 
-## Recomendação
+## Recommendation
 
-1. **Faça o teste do roteiro agora, sem recompilar.** O `.nro` já chama `nxlinkStdio()`; o custo é compilar um arquivo C no Mac e um envio de ~33 MB por rodada.
-2. **Sempre com `-p PokemonBattleAdvanced/PokemonBattleAdvanced.nro`**, senão os saves e o `.pck` não são encontrados.
-3. Faça o hbmenu em **modo título (R) pelo mesmo jogo de takeover** para manter o perfil do sys-clk. Confirme no primeiro teste pelo desempenho e pelo log (item (c) acima).
-4. Para mudanças só no `.pck`, o ganho do nxlink é o log ao vivo, não a troca do arquivo: o `.pck` ainda vai por SD. Se isso continuar sendo o gargalo, avalie FTP no Switch (não testado).
-5. **Não gaste tempo com emulador para o renderer.** O NVK/Vulkan não tem relato de funcionamento nesses emuladores, e o Demox (GLES3) já diz que o desempenho deles não representa o console.
+1. **Run the script's test now, without recompiling.** The `.nro` already calls `nxlinkStdio()`; the cost is compiling one C file on the Mac and one ~33 MB send per round.
+2. **Always with `-p PokemonBattleAdvanced/PokemonBattleAdvanced.nro`**, otherwise the saves and the `.pck` are not found.
+3. Open hbmenu in **title mode (R) through the same takeover game** to keep the sys-clk profile. Confirm on the first test through performance and the log (item (c) above).
+4. For changes only in the `.pck`, the gain from nxlink is the live log, not the file swap: the `.pck` still goes through the SD. If that remains the bottleneck, evaluate FTP on the Switch (not tested).
+5. **Do not spend time on an emulator for the renderer.** NVK/Vulkan has no report of working on these emulators, and Demox (GLES3) already says their performance does not represent the console.
 
-## O que não foi verificado
+## What was not verified
 
-- Nenhuma execução no Switch: o stdout chegando, o `-p`, o perfil do sys-clk herdado e o botão Y do netloader (lido no código do hbmenu, rótulo `StrId_NetLoader` na tecla Y; não visto na tela).
-- O commit exato `30230a14` da bavvtm (li o HEAD) e o conteúdo de `sdmc:/config/sys-clk/config.ini` do dono.
-- Desempenho do Wi-Fi no envio; compatibilidade de Vulkan/NVK com Eden e Ryubing; macOS firewall; FTP no Switch.
-- Fóruns e issues dos emuladores (busca web indisponível).
+- No run on the Switch: stdout arriving, the `-p`, the inherited sys-clk profile and the netloader's Y button (read in the hbmenu code, label `StrId_NetLoader` on the Y key; not seen on screen).
+- bavvtm's exact commit `30230a14` (I read HEAD) and the content of the owner's `sdmc:/config/sys-clk/config.ini`.
+- Wi-Fi performance during the send; Vulkan/NVK compatibility with Eden and Ryubing; the macOS firewall; FTP on the Switch.
+- Emulator forums and issues (web search unavailable).

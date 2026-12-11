@@ -1,169 +1,169 @@
-# OPTIMIZE-RESEARCH: o que dá para otimizar no Pokémon Battle Advanced (Switch)
+# OPTIMIZE-RESEARCH: what can be optimized in Pokémon Battle Advanced (Switch)
 
-Fase de pesquisa. Sem build, sem escrita no SD, sem commit. Nada aqui foi testado em um Switch real por mim: os números do console vêm da evidência v4 que o dono coletou; os números do Mac vêm de medições minhas.
+Research phase. No build, no writing to the SD, no commit. Nothing here was tested on a real Switch by me: the console numbers come from the v4 evidence the owner collected; the Mac numbers come from my own measurements.
 
-Marcas usadas em cada afirmação:
+Tags used on each claim:
 
-- **[FATO medido]**: número que eu medi no Mac ou li no log do console.
-- **[FONTE externa]**: dado de página pública, com link na seção 6.
-- **[HIPÓTESE]**: inferência minha. Precisa de teste no console.
+- **[FACT measured]**: a number I measured on the Mac or read in the console log.
+- **[SOURCE external]**: data from a public page, with a link in section 6.
+- **[HYPOTHESIS]**: my inference. Needs a test on the console.
 
-Aviso: o Mac (Apple M4, Vulkan sobre MoltenVK) não prova o comportamento do Switch (GM20B, NVK, 4 núcleos A57). Os números do Mac servem para repartir o custo entre CPU e GPU e para ordenar causas, não para prever fps.
+Warning: the Mac (Apple M4, Vulkan over MoltenVK) does not prove the Switch's behavior (GM20B, NVK, 4 A57 cores). The Mac numbers serve to split the cost between CPU and GPU and to rank causes, not to predict fps.
 
-## 1. Resumo
+## 1. Summary
 
-1. O jogo no Overworld está limitado pela CPU e provavelmente também pela GPU. O Mac gasta 4,7 ms de GPU, mas isso não explica 3-10 fps no console. [HIPÓTESE, ver seção 2]
-2. Na CPU, o custo dominante é GDScript em `_physics_process`, não o servidor de física. Rodando a 60 Hz com até 8 passos por frame, cada frame lento gera mais passos, o que piora o frame seguinte (espiral). [FATO medido no Mac; efeito no console é HIPÓTESE]
-3. A alavanca mais barata é fixar física em 30 Hz com teto de 2 passos, que o jogo já implementa para "mobile" mas não ativa no Switch porque `OS.has_feature("mobile")` é falso. Dá para ligar por `args.txt` sem `.pck` novo. [FATO medido: código lido; ganho é HIPÓTESE]
-4. O boot de 488 s é majoritariamente pipeline cache frio do renderer novo (Mobile). Boots anteriores em Forward+ levaram 125-159 s. Um segundo boot em v4 deve ser bem mais rápido, se o cache persistir. [FATO medido nos logs; persistência é HIPÓTESE, falta o log do 2º boot]
+1. The game in the Overworld is CPU-bound and probably GPU-bound as well. The Mac spends 4.7 ms of GPU, but that does not explain 3-10 fps on the console. [HYPOTHESIS, see section 2]
+2. On the CPU, the dominant cost is GDScript in `_physics_process`, not the physics server. Running at 60 Hz with up to 8 steps per frame, each slow frame generates more steps, which makes the next frame worse (spiral). [FACT measured on the Mac; the effect on the console is a HYPOTHESIS]
+3. The cheapest lever is to fix physics at 30 Hz with a cap of 2 steps, which the game already implements for "mobile" but does not enable on the Switch because `OS.has_feature("mobile")` is false. It can be turned on through `args.txt` with no new `.pck`. [FACT measured: code read; the gain is a HYPOTHESIS]
+4. The 488 s boot is mostly the cold pipeline cache of the new renderer (Mobile). Earlier boots on Forward+ took 125-159 s. A second boot on v4 should be much faster, if the cache persists. [FACT measured in the logs; persistence is a HYPOTHESIS, the 2nd boot log is missing]
 
-## 2. Pergunta A: por que 3-10 fps se a GPU do Mac gasta 4,7 ms?
+## 2. Question A: why 3-10 fps if the Mac's GPU spends 4.7 ms?
 
-### 2.1 Medições no Mac (CPU isolada)
+### 2.1 Measurements on the Mac (CPU in isolation)
 
-Método: clone isolado do projeto (`work/port-cpu`) com um autoload só de medição (`tools/mac_cpu.gd`), renderer headless/dummy, `OS.low_processor_usage_mode_sleep_usec = 0` (o padrão de 6900 µs soma 6,9 ms por frame e mascarava tudo), cena carregada pelo `Transitions`, 20 frames de aquecimento e 60 de medição. Os monitores `TIME_PROCESS`/`TIME_PHYSICS_PROCESS` do Godot não foram confiáveis em headless, então usei tempo de parede, passos por frame e varredura de Hz de física.
+Method: isolated clone of the project (`work/port-cpu`) with a measurement-only autoload (`tools/mac_cpu.gd`), headless/dummy renderer, `OS.low_processor_usage_mode_sleep_usec = 0` (the default of 6900 µs adds 6.9 ms per frame and masked everything), scene loaded by `Transitions`, 20 warm-up frames and 60 measured frames. Godot's `TIME_PROCESS`/`TIME_PHYSICS_PROCESS` monitors were not reliable in headless, so I used wall-clock time, steps per frame and a physics Hz sweep.
 
-| Medida (Mac, headless, Overworld, 11 786 nós) | Valor |
+| Measure (Mac, headless, Overworld, 11 786 nodes) | Value |
 |---|---|
-| Custo fixo por frame | ≈ 2,6 ms [FATO medido] |
-| Custo por passo de física | ≈ 1,0 ms [FATO medido] |
-| Origem do custo de física | scripts GDScript em `_physics_process`; desligar o servidor de física mudou pouco [FATO medido] |
-| Interior (PalletTownInteriors, 803 nós) | ≈ 0,23 ms por frame, plano de 30 a 240 Hz [FATO medido] |
+| Fixed cost per frame | ≈ 2,6 ms [FACT measured] |
+| Cost per physics step | ≈ 1,0 ms [FACT measured] |
+| Source of the physics cost | GDScript scripts in `_physics_process`; turning off the physics server changed little [FACT measured] |
+| Interior (PalletTownInteriors, 803 nodes) | ≈ 0,23 ms per frame, flat from 30 to 240 Hz [FACT measured] |
 
-Os scripts que dominam o Overworld foram obtidos por desligamento ABA (desliga os nós de um script, mede, restaura, mede de novo). A lista ordenada por ganho está nos logs `cpu-headless2.log` e `cpu-split.log` em `/tmp/pba-scratch/` (fora do repositório). O ponto relevante é a conclusão: o custo está em GDScript por frame e por passo, não em renderização nem em colisão.
+The scripts that dominate the Overworld were found by ABA disabling (turn off a script's nodes, measure, restore, measure again). The list ordered by gain is in the logs `cpu-headless2.log` and `cpu-split.log` in a scratch folder (outside the repository). The relevant point is the conclusion: the cost is in GDScript per frame and per step, not in rendering or collision.
 
-### 2.2 Medições no Mac (GPU)
+### 2.2 Measurements on the Mac (GPU)
 
-Perfil por pares ABA com `tools/mac_prof.gd` (agora aceita `--scene=` e `--spawn=`). O Mac reportou `method=forward_plus` neste clone, então a parte de GPU abaixo é do Forward+ no M4, não do Mobile; vale como ordem de grandeza.
+ABA pair profile with `tools/mac_prof.gd` (now accepts `--scene=` and `--spawn=`). The Mac reported `method=forward_plus` in this clone, so the GPU part below is Forward+ on the M4, not Mobile; it is valid as an order of magnitude.
 
-| Cena | GPU base (Mac) | Maior parcela |
+| Scene | Base GPU (Mac) | Largest share |
 |---|---|---|
-| Overworld | ≈ 4,7 ms [FATO medido] | ver `docs/PROFILE-MAC.md` |
-| Interior (quarto) | 3,9 ms [FATO medido] | todo o 3D 1,7 ms; sombras 1,1 ms; HUD/PostFX 0,6 ms; escala 3D 0,5 economiza 1,75 ms |
+| Overworld | ≈ 4,7 ms [FACT measured] | see `docs/PROFILE-MAC.md` |
+| Interior (bedroom) | 3,9 ms [FACT measured] | all 3D 1,7 ms; shadows 1,1 ms; HUD/PostFX 0,6 ms; 3D scale 0,5 saves 1,75 ms |
 
-No interior, ocultar água, chão, MultiMesh e partículas não mexe na GPU (variação dentro do ruído de ±0,2 ms). Sombras de duas OmniLight3D custam 1,1 ms mesmo com qualidade 0 e valem mais que qualquer item de geometria nessa cena. [FATO medido]
+In the interior, hiding water, floor, MultiMesh and particles does not move the GPU (variation within the ±0.2 ms noise). Shadows from two OmniLight3D cost 1.1 ms even at quality 0 and are worth more than any geometry item in this scene. [FACT measured]
 
-### 2.3 Razão Switch/Mac
+### 2.3 Switch/Mac ratio
 
-Estimativa de razão de CPU R ≈ 12 (A57 a 1,0-1,78 GHz contra M4). [HIPÓTESE; o intervalo de 10-15× é compatível com a diferença de IPC e clock, mas não achei fonte pública citável para esse número]
+Estimated CPU ratio R ≈ 12 (A57 at 1.0-1.78 GHz against M4). [HYPOTHESIS; the 10-15× range is compatible with the IPC and clock difference, but I did not find a citable public source for this number]
 
-Modelo de tempo de frame no console: `frame ≈ R × (P + passos × S)`, com P ≈ 2,6 ms, S ≈ 1,0 ms.
+Frame time model on the console: `frame ≈ R × (P + passos × S)`, with P ≈ 2.6 ms, S ≈ 1.0 ms.
 
-- 60 Hz, até 8 passos: o modelo dá cerca de 9 fps; o log do console mostra 3-10 fps no Overworld. [HIPÓTESE, consistente com o observado]
-- 30 Hz, teto 2: o modelo dá cerca de 20 fps. [HIPÓTESE]
+- 60 Hz, up to 8 steps: the model gives about 9 fps; the console log shows 3-10 fps in the Overworld. [HYPOTHESIS, consistent with what was observed]
+- 30 Hz, cap 2: the model gives about 20 fps. [HYPOTHESIS]
 
-A GPU do Switch, extrapolada dos 4,7 ms do Mac, ficaria em 25-50 ms por frame a 720p. [HIPÓTESE fraca: M4 e GM20B diferem em arquitetura, driver e largura de banda]. Conclusão: CPU e GPU provavelmente estão perto do limite ao mesmo tempo, e só experimento no console separa as duas.
+The Switch GPU, extrapolated from the Mac's 4.7 ms, would be at 25-50 ms per frame at 720p. [HYPOTHESIS, weak: M4 and GM20B differ in architecture, driver and bandwidth]. Conclusion: CPU and GPU are probably near the limit at the same time, and only an experiment on the console separates the two.
 
-### 2.4 Interior lento no console, barato no Mac
+### 2.4 Interior slow on the console, cheap on the Mac
 
-PalletTownInteriors custa 0,23 ms de CPU no Mac mas roda a 12-18 fps no console, com 806-838 nós e cerca de 80 draws. [FATO medido nos dois lados] Pela razão R, a CPU explicaria uns 3 ms; sobra um resíduo grande. Candidatos: preenchimento de fragmentos a 720p com luzes e sombras, custo do minimapa (SubViewport 256x256 sempre atualizado), PostFX em tela cheia, ou trabalho do driver NVK. [HIPÓTESE; o experimento 2 abaixo separa isso]
+PalletTownInteriors costs 0.23 ms of CPU on the Mac but runs at 12-18 fps on the console, with 806-838 nodes and about 80 draws. [FACT measured on both sides] By the ratio R, the CPU would explain about 3 ms; a large residue remains. Candidates: fragment fill at 720p with lights and shadows, the minimap cost (256x256 SubViewport always updating), full-screen PostFX, or NVK driver work. [HYPOTHESIS; experiment 2 below separates these]
 
-## 3. Pergunta B: boot, shader zoo e cache
+## 3. Question B: boot, shader zoo and cache
 
-### 3.1 O que os logs mostram
+### 3.1 What the logs show
 
-| Execução | Renderer | Zoo | Fim do prewarm |
+| Run | Renderer | Zoo | End of prewarm |
 |---|---|---|---|
-| v2, v3 (várias) | Forward+ | 30-52 s | 125-159 s [FATO medido] |
-| v4 | Mobile | 360 s (início 49 s, fim 409 s) | 488 s [FATO medido] |
+| v2, v3 (several) | Forward+ | 30-52 s | 125-159 s [FACT measured] |
+| v4 | Mobile | 360 s (start 49 s, end 409 s) | 488 s [FACT measured] |
 
-O init antes do primeiro script levou 46,9 s no boot frio e 25,9 s no morno. [FATO medido] Isso indica que existe cache persistente (`data/vulkan`, 35 MB) e que ele funciona entre boots de um mesmo renderer. [HIPÓTESE: inferência dessa diferença; não vi um 2º boot em v4]
+Init before the first script took 46.9 s on the cold boot and 25.9 s on the warm one. [FACT measured] This indicates that a persistent cache exists (`data/vulkan`, 35 MB) and that it works across boots of the same renderer. [HYPOTHESIS: inferred from that difference; I did not see a 2nd boot on v4]
 
-O zoo compila variantes com sombra mesmo em qualidade 0, porque o prewarm usa uma DirectionalLight3D com sombra ligada. [FATO medido: `scripts/front/prewarm.gd`]
+The zoo compiles shadow variants even at quality 0, because the prewarm uses a DirectionalLight3D with shadows on. [FACT measured: `scripts/front/prewarm.gd`]
 
-### 3.2 Opções
+### 3.2 Options
 
-| Opção | Ganho | Esforço | Risco | Precisa de `.pck`? |
+| Option | Gain | Effort | Risk | Needs a `.pck`? |
 |---|---|---|---|---|
-| Fazer um 2º boot em v4 e medir | Mostra se 488 s é só cache frio | Muito baixo | Nenhum | Não |
-| Manter `data/vulkan` entre versões do `.pck` e `.nro` | Evita o boot frio a cada build | Baixo | Cache pode ser invalidado por mudança de engine/driver (ficaria só frio de novo) | Não |
-| Pular prewarm (`data/no_prewarm`) | Corta até 488 s no primeiro boot | Baixo | Engasgos de compilação durante o jogo | Não |
-| Reduzir o zoo (sem variantes de sombra em qualidade 0) | Corta boa parte dos 360 s | Médio | Menos cobertura de shader, stutter pontual | Sim |
-| Pré-gerar cache e distribuir | Boot frio some para quem baixa | Médio | Cache depende do driver exato; não distribuir arquivos do jogo, só o dono usa o próprio | Não |
+| Do a 2nd boot on v4 and measure | Shows whether 488 s is only a cold cache | Very low | None | No |
+| Keep `data/vulkan` across `.pck` and `.nro` versions | Avoids the cold boot on every build | Low | The cache can be invalidated by an engine/driver change (it would just be cold again) | No |
+| Skip prewarm (`data/no_prewarm`) | Cuts up to 488 s on the first boot | Low | Compilation hitches during the game | No |
+| Shrink the zoo (no shadow variants at quality 0) | Cuts a good part of the 360 s | Medium | Less shader coverage, occasional stutter | Yes |
+| Pre-generate the cache and distribute it | The cold boot disappears for whoever downloads | Medium | The cache depends on the exact driver; do not distribute game files, only the owner uses their own | No |
 
-Pergunta aberta para o dono: log de um segundo boot v4 (mesmo SD, sem apagar `data/vulkan`).
+Open question for the owner: the log of a second v4 boot (same SD, without deleting `data/vulkan`).
 
-## 4. Pergunta C: o que outros ports fazem
+## 4. Question C: what other ports do
 
-Li READMEs públicos de `bavvtm/godot-platform-switch`, `calosguilherme/godot-switch-nro`, `mesa-switch` e do repositório do DemoxDev. Não consegui abrir `mmxregenesis_nx` nem issues individuais nesta passada, então eles ficam fora das conclusões. A busca web automática ficou indisponível; só raspei URLs conhecidas.
+I read the public READMEs of `bavvtm/godot-platform-switch`, `calosguilherme/godot-switch-nro`, `mesa-switch` and DemoxDev's repository. I could not open `mmxregenesis_nx` or individual issues in this pass, so they stay out of the conclusions. Automatic web search was unavailable; I only scraped known URLs.
 
-| Tema | O que achei | Marca |
+| Topic | What I found | Tag |
 |---|---|---|
-| Renderer | O template usa Vulkan via mesa-switch (NVK) em GM20B | [FONTE: README do bavvtm e mesa-switch, seção 6] |
-| Mobile vs Compatibility | Não encontrei medição pública comparando os dois no Switch | CORREÇÃO: Compatibility (GLES3) existe neste template [FATO: símbolos GLES3 no `.nro`; FONTE: README do bavvtm/godot-platform-switch diz que funciona de saída]. Rodar no console é [HIPÓTESE]; ver `docs/OPT-V6.md` (variante `v6-compat`) |
-| `OS.has_feature("mobile")` | O template devolve `OS.get_name()=="Switch"`, então esse flag é falso | [FATO medido] |
-| Resolução interna | Prática comum em portas de baixa potência: 540p no portátil, 720p no dock | [HIPÓTESE; sem fonte citável] |
-| Overclock | CPU-Boost 1785 MHz é padrão de homebrew; confirmar se está ativo no seu launcher | [HIPÓTESE; verificar no console] |
-| Threads | 3 núcleos disponíveis para apps; o 4º é do sistema | [FONTE: documentação libnx/homebrew, seção 6; confirmar valor exato] |
-| ASTC vs BPTC | GM20B suporta BPTC e S3TC, não ASTC por hardware; ASTC seria descomprimido | [HIPÓTESE; confirmar no mesa-switch] |
-| LOD, occlusion culling, MultiMesh | Godot 4 tem `visibility_range`, occlusion culling por occluders e escala 3D/FSR no Vulkan | [FONTE: documentação do Godot, seção 6] |
+| Renderer | The template uses Vulkan via mesa-switch (NVK) on GM20B | [SOURCE: bavvtm and mesa-switch READMEs, section 6] |
+| Mobile vs Compatibility | I did not find a public measurement comparing the two on the Switch | CORRECTION: Compatibility (GLES3) exists in this template [FACT: GLES3 symbols in the `.nro`; SOURCE: the bavvtm/godot-platform-switch README says it works out of the box]. Running it on the console is a [HYPOTHESIS]; see `docs/OPT-V6.md` (variant `v6-compat`) |
+| `OS.has_feature("mobile")` | The template returns `OS.get_name()=="Switch"`, so this flag is false | [FACT measured] |
+| Internal resolution | Common practice in low-power ports: 540p handheld, 720p docked | [HYPOTHESIS; no citable source] |
+| Overclock | CPU-Boost 1785 MHz is a homebrew standard; confirm whether it is active in your launcher | [HYPOTHESIS; check on the console] |
+| Threads | 3 cores available to apps; the 4th belongs to the system | [SOURCE: libnx/homebrew documentation, section 6; confirm the exact value] |
+| ASTC vs BPTC | GM20B supports BPTC and S3TC, not ASTC in hardware; ASTC would be decompressed | [HYPOTHESIS; confirm in mesa-switch] |
+| LOD, occlusion culling, MultiMesh | Godot 4 has `visibility_range`, occluder-based occlusion culling and 3D scale/FSR on Vulkan | [SOURCE: Godot documentation, section 6] |
 
-Resumo honesto: não encontrei no que li um projeto Switch com tabela de desempenho por renderer. A maior parte da ligação entre as práticas e este jogo é minha hipótese.
+Honest summary: in what I read, I did not find a Switch project with a performance table per renderer. Most of the link between these practices and this game is my hypothesis.
 
-## 5. Pergunta D: alavancas e plano
+## 5. Question D: levers and plan
 
-### 5.1 Alavancas dentro do jogo
+### 5.1 Levers inside the game
 
-| Alavanca | Custo estimado | Risco visual | Por settings/args (sem `.pck`)? | Por `.pck` novo? |
+| Lever | Estimated cost | Visual risk | Through settings/args (no `.pck`)? | Through a new `.pck`? |
 |---|---|---|---|---|
-| Física 30 Hz, teto 2 passos (`--physics-30 --mobile-physics-cap` em `args.txt`) | Maior ganho de CPU esperado (seção 2.3) | Colisão/movimento mais grosseiros; ver se o jogo interpola | Sim, se o `args.txt` repassar argumentos de usuário (não confirmado) | Sim: ligar por `OS.get_name()=="Switch"` |
-| `resolution=0` com qualidade 0 (escala 0,75 ≈ 540p) | GPU: o Mac economizou 1,75 ms ao cortar a escala 3D a 0,5 | Imagem mais mole | Sim, `settings.cfg` | n/a |
-| Pular prewarm (`data/no_prewarm`) | Boot | Stutter no jogo | Sim | n/a |
-| Sombras das OmniLight3D em qualidade 0 | 1,1 ms no interior (Mac) | Perde sombra de lâmpadas | Não | Sim |
-| Minimapa `update_mode` (hoje 20 Hz e atualização contínua) | Pode explicar parte do resíduo do interior | Mapa menos fluido ou parado | Não | Sim |
-| Distância de renderização (`visibility_range_end` em props, mundo e vaga-lumes) | Menos draws e nós visíveis | Pop-in | Não | Sim |
-| Densidade de foliage/props | Menos 3 023 MeshInstance3D e 1 771 MultiMesh | Visual mais vazio | Não | Sim |
-| `water_reflections._process` | Custo por frame no Overworld | Sem reflexo | Não | Sim |
-| Label3D (120) e Sprite3D (133) | Custo baixo por unidade, soma não medida | Perde rótulos | Não | Sim |
-| Controles de toque no Switch, analytics, retries de gravação | Ruído no log ("rename failed", erros de conexão) | Nenhum | Não | Sim |
-| Menos nós ativos (11 786 hoje; 2 423 era o antigo) | Reduz CPU e memória | Depende do corte | Não | Sim |
+| Physics 30 Hz, cap 2 steps (`--physics-30 --mobile-physics-cap` in `args.txt`) | Largest expected CPU gain (section 2.3) | Coarser collision/movement; check whether the game interpolates | Yes, if `args.txt` passes user arguments through (not confirmed) | Yes: enable through `OS.get_name()=="Switch"` |
+| `resolution=0` with quality 0 (scale 0,75 ≈ 540p) | GPU: the Mac saved 1,75 ms by cutting the 3D scale to 0,5 | Softer image | Yes, `settings.cfg` | n/a |
+| Skip prewarm (`data/no_prewarm`) | Boot | Stutter in the game | Yes | n/a |
+| OmniLight3D shadows at quality 0 | 1,1 ms in the interior (Mac) | Loses lamp shadows | No | Yes |
+| Minimap `update_mode` (today 20 Hz and continuous updates) | May explain part of the interior residue | Less fluid or frozen map | No | Yes |
+| Render distance (`visibility_range_end` on props, world and fireflies) | Fewer draws and visible nodes | Pop-in | No | Yes |
+| Foliage/prop density | Fewer of the 3 023 MeshInstance3D and 1 771 MultiMesh | Emptier look | No | Yes |
+| `water_reflections._process` | Per-frame cost in the Overworld | No reflection | No | Yes |
+| Label3D (120) and Sprite3D (133) | Low cost per unit, total not measured | Loses labels | No | Yes |
+| Touch controls on the Switch, analytics, save retries | Noise in the log ("rename failed", connection errors) | None | No | Yes |
+| Fewer active nodes (11 786 today; 2 423 was the old count) | Reduces CPU and memory | Depends on the cut | No | Yes |
 
-### 5.2 Tabela priorizada (ganho × esforço × risco)
+### 5.2 Prioritized table (gain × effort × risk)
 
-| # | Item | Ganho esperado | Esforço | Risco | Marca |
+| # | Item | Expected gain | Effort | Risk | Tag |
 |---|---|---|---|---|---|
-| 1 | Física 30 Hz com teto 2 passos | Alto (CPU, ≈ 9 → 20 fps no modelo) | Baixo (`args.txt`) | Baixo-médio | Ganho [HIPÓTESE]; código [FATO] |
-| 2 | 2º boot em v4, medir zoo e `data/vulkan` | Esclarece 488 s | Muito baixo | Nenhum | [HIPÓTESE] |
-| 3 | `resolution=0`, qualidade 0 (540p) | Médio na GPU | Muito baixo (`settings.cfg`) | Baixo | [FATO: 1,75 ms no Mac a 0,5; Switch é HIPÓTESE] |
-| 4 | Sombras e minimapa em Switch | Médio no interior | Médio (`.pck`) | Baixo | [FATO: 1,1 ms no Mac; resto HIPÓTESE] |
-| 5 | Reduzir zoo e variantes de sombra | Alto no 1º boot | Médio (`.pck`) | Baixo | [FATO: zoo lê sombra] |
-| 6 | Cortar custo GDScript por passo (scripts do topo) | Alto, contínuo | Alto (`.pck`) | Médio | [FATO: custo medido no Mac] |
-| 7 | Visibility range, foliage, MultiMesh | Médio | Médio-alto | Médio | [HIPÓTESE] |
+| 1 | Physics 30 Hz with a cap of 2 steps | High (CPU, ≈ 9 → 20 fps in the model) | Low (`args.txt`) | Low-medium | Gain [HYPOTHESIS]; code [FACT] |
+| 2 | 2nd boot on v4, measure the zoo and `data/vulkan` | Clarifies the 488 s | Very low | None | [HYPOTHESIS] |
+| 3 | `resolution=0`, quality 0 (540p) | Medium on the GPU | Very low (`settings.cfg`) | Low | [FACT: 1,75 ms on the Mac at 0,5; Switch is a HYPOTHESIS] |
+| 4 | Shadows and minimap on the Switch | Medium in the interior | Medium (`.pck`) | Low | [FACT: 1,1 ms on the Mac; the rest is a HYPOTHESIS] |
+| 5 | Shrink the zoo and the shadow variants | High on the 1st boot | Medium (`.pck`) | Low | [FACT: the zoo reads shadows] |
+| 6 | Cut the GDScript cost per step (top scripts) | High, continuous | High (`.pck`) | Medium | [FACT: cost measured on the Mac] |
+| 7 | Visibility range, foliage, MultiMesh | Medium | Medium-high | Medium | [HYPOTHESIS] |
 
-### 5.3 Três experimentos pequenos no console
+### 5.3 Three small experiments on the console
 
-Todos usam os campos que o `DbgTick` já registra (fps, draws, prims, nós, tex, vram) e pedem ao dono 2 minutos por rodada no Overworld e 2 no interior, sempre no mesmo ponto da cena.
+All of them use the fields that `DbgTick` already records (fps, draws, prims, nodes, tex, vram) and ask the owner for 2 minutes per round in the Overworld and 2 in the interior, always at the same point in the scene.
 
-**Experimento 1: física (sem `.pck` novo, se o `args.txt` aceitar).**
+**Experiment 1: physics (no new `.pck`, if `args.txt` accepts it).**
 
-- Mudança: `args.txt` com `--physics-30 --mobile-physics-cap`, nada mais. Confirmar antes se os argumentos de usuário (depois de `--`) são repassados; o log deve mostrar "physics 30 Hz" na linha do `Settings`.
-- Registrar: fps médio e mínimo, passos de física por frame, `Engine.physics_ticks_per_second`, `Engine.max_physics_steps_per_frame`.
-- Leitura: se o fps subir de 3-10 para algo perto de 20, a espiral de física era o gargalo. Se não mudar, a CPU não é o limite principal.
+- Change: `args.txt` with `--physics-30 --mobile-physics-cap`, nothing else. Confirm first that user arguments (after `--`) are passed through; the log should show "physics 30 Hz" on the `Settings` line.
+- Record: average and minimum fps, physics steps per frame, `Engine.physics_ticks_per_second`, `Engine.max_physics_steps_per_frame`.
+- Reading: if fps rises from 3-10 to something near 20, the physics spiral was the bottleneck. If it does not change, the CPU is not the main limit.
 
-**Experimento 2: resolução e cache (só `settings.cfg`, sem `.pck`).**
+**Experiment 2: resolution and cache (only `settings.cfg`, no `.pck`).**
 
-- Mudança: `resolution=0` com `quality=0` (escala 0,75). Fazer dois boots seguidos sem apagar `data/vulkan`.
-- Registrar: tempo do zoo e do prewarm no 2º boot, tamanho de `data/vulkan`, fps e `vram` no Overworld e no interior.
-- Leitura: fps do interior subindo com a escala indica gargalo de fragmento; zoo curto no 2º boot confirma cache persistente.
+- Change: `resolution=0` with `quality=0` (scale 0.75). Do two boots in a row without deleting `data/vulkan`.
+- Record: zoo and prewarm time on the 2nd boot, size of `data/vulkan`, fps and `vram` in the Overworld and in the interior.
+- Reading: interior fps rising with the scale indicates a fragment bottleneck; a short zoo on the 2nd boot confirms a persistent cache.
 
-**Experimento 3: diagnóstico por `.pck` (precisa da autorização do dono, não gerado aqui).**
+**Experiment 3: diagnosis through a `.pck` (needs the owner's authorization, not generated here).**
 
-- Mudança: um `.pck` de diagnóstico com chaves em `settings.cfg` para desligar, uma por vez, `water_reflections`, atualização do minimapa, sombras das OmniLight3D e Label3D.
-- Registrar: por chave, fps e `draws` no mesmo ponto; manter um boot de controle sem chave nenhuma.
-- Leitura: ordena as alavancas 4 e 7 por ganho real, no hardware real.
+- Change: a diagnostic `.pck` with keys in `settings.cfg` to turn off, one at a time, `water_reflections`, the minimap update, the OmniLight3D shadows and Label3D.
+- Record: per key, fps and `draws` at the same point; keep a control boot with no key at all.
+- Reading: ranks levers 4 and 7 by real gain, on real hardware.
 
-## 6. Fontes
+## 6. Sources
 
-- bavvtm, godot-platform-switch (template Switch, devkitA64/libnx, Vulkan via mesa-switch): https://github.com/bavvtm/godot-platform-switch
+- bavvtm, godot-platform-switch (Switch template, devkitA64/libnx, Vulkan via mesa-switch): https://github.com/bavvtm/godot-platform-switch
 - calosguilherme, godot-switch-nro: https://github.com/calosguilherme/godot-switch-nro
-- mesa-switch (NVK em GM20B/Tegra X1): repositório citado pelo README do template acima; conferir o link exato lá
-- DemoxDev (projeto Godot para Switch): README público do autor no GitHub
-- Documentação do Godot (Mobile vs Forward+, `visibility_range`, occlusion culling, escala 3D/FSR): https://docs.godotengine.org/en/stable/
+- mesa-switch (NVK on GM20B/Tegra X1): repository cited by the template README above; check the exact link there
+- DemoxDev (Godot project for the Switch): the author's public README on GitHub
+- Godot documentation (Mobile vs Forward+, `visibility_range`, occlusion culling, 3D scale/FSR): https://docs.godotengine.org/en/stable/
 
-Os links de mesa-switch e DemoxDev e os dados de threads/ASTC ficam marcados como "conferir" porque eu não os revalidei nesta passada.
+The mesa-switch and DemoxDev links and the threads/ASTC data stay marked as "check" because I did not revalidate them in this pass.
 
-## 7. Arquivos e limites desta fase
+## 7. Files and limits of this phase
 
-- Escrito: este documento; `tools/mac_cpu.gd` (harness de CPU, só em cópia de trabalho); `tools/mac_prof.gd` (agora aceita `--scene=`/`--spawn=`).
-- Não gerei `.pck` nem `.nro`, não escrevi no SD, não fiz commit nem push.
-- Nenhum arquivo do jogo é distribuído; os logs ficam no projeto local.
+- Written: this document; `tools/mac_cpu.gd` (CPU harness, only in a working copy); `tools/mac_prof.gd` (now accepts `--scene=`/`--spawn=`).
+- I did not generate a `.pck` or `.nro`, did not write to the SD, and did not commit or push.
+- No game file is distributed; the logs stay in the local project.

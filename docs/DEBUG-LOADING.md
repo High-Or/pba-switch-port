@@ -1,16 +1,16 @@
-# Diagnóstico: loading em 0% no Switch (fase 4, 2026-12-01)
+# Diagnosis: loading stuck at 0% on the Switch (phase 4, 2026-12-01)
 
-Escopo: fases 1 e 2 do método (evidência e padrões). **Nenhuma correção foi feita ou proposta como aplicada.** `dist/` e o SD não foram alterados; nenhum build foi gerado. Nada foi executado em Switch real por mim: tudo abaixo vem de leitura do projeto recuperado (`work/port`), do índice do `.pck` e do fonte do template/Godot no volume `pba-work`.
+Scope: phases 1 and 2 of the method (evidence and patterns). **No fix was made or proposed as applied.** `dist/` and the SD were not changed; no build was generated. Nothing was run on a real Switch by me: everything below comes from reading the recovered project (`work/port`), the `.pck` index and the template/Godot source in the `pba-work` volume.
 
-Legenda: **[FATO]** = visto no código ou nos arquivos (com trecho). **[HIPÓTESE]** = inferência, ainda não confirmada.
+Legend: **[FACT]** = seen in the code or in the files (with an excerpt). **[HYPOTHESIS]** = inference, not yet confirmed.
 
-Relato do dono: demorou para abrir; ficou um tempo na tela do logo; foi abrindo outras telas; o "loading" ficou em 0% por muito tempo; não se sabe se termina.
+Owner's report: it took a long time to open; it stayed on the logo screen for a while; other screens opened; the "loading" stayed at 0% for a long time; it is not known whether it finishes.
 
 ---
 
-## 1. Onde está o loading e como o % é calculado
+## 1. Where the loading is and how the % is computed
 
-**[FATO] Cena inicial e autoloads.** `project.godot`:
+**[FACT] Initial scene and autoloads.** `project.godot`:
 
 ```
 run/main_scene="res://scenes/front/boot.tscn"
@@ -19,9 +19,9 @@ boot_splash/image="res://splash.png"
            Audio, Story, Clock, Debug, Touch, Analytics, WaterReflections, Net, BattleTower, DiscordPresence
 ```
 
-`boot.tscn` é só um `Control` com `scripts/front/front_end.gd`. Os autoloads somam ~25 mil linhas de GDScript (`game.gd` 3251, `moves.gd` 5302, `vfx.gd` 4344, `story.gd` 4038, `battle.gd` 3794). Não há `load_threaded_request` nem `Thread.new` nos autoloads; o único trabalho pesado de `_ready` visto é `Audio` (um `JSON.parse_string` pequeno) e `Analytics` (`_load_data`, `HTTPRequest` com `timeout = 20.0`).
+`boot.tscn` is only a `Control` with `scripts/front/front_end.gd`. The autoloads add up to ~25 thousand lines of GDScript (`game.gd` 3251, `moves.gd` 5302, `vfx.gd` 4344, `story.gd` 4038, `battle.gd` 3794). There is no `load_threaded_request` or `Thread.new` in the autoloads; the only heavy `_ready` work seen is `Audio` (a small `JSON.parse_string`) and `Analytics` (`_load_data`, `HTTPRequest` with `timeout = 20.0`).
 
-**[FATO] Quem desenha o "Loading… N%".** `scripts/ui/kit/pk_loading.gd` (widget no canto inferior direito):
+**[FACT] Who draws the "Loading… N%".** `scripts/ui/kit/pk_loading.gd` (widget in the bottom right corner):
 
 ```gdscript
 const SHOW_AFTER: = 0.25
@@ -34,9 +34,9 @@ if determined:
 	label = "Loading… %d%%" % int(round(progress * 100.0))
 ```
 
-Com `progress >= 0` ele mostra "Loading… N%". Com `progress < 0` mostra só "Loading…". Portanto o "0%" que o dono viu significa que `stage(0.0)` foi chamado e nenhum valor maior chegou depois.
+With `progress >= 0` it shows "Loading… N%". With `progress < 0` it shows only "Loading…". So the "0%" the owner saw means that `stage(0.0)` was called and no larger value arrived afterwards.
 
-**[FATO] Quem chama `stage`.** `front_end.gd` `_ready()`:
+**[FACT] Who calls `stage`.** `front_end.gd` `_ready()`:
 
 ```gdscript
 if Prewarm.wanted():
@@ -47,17 +47,17 @@ if Prewarm.wanted():
 	_prewarm.start()
 ...
 _splash = Splash.new(); add_child(_splash)
-await _splash.play()          # "Daigan Games / presents", ~2,2 s de tween
+await _splash.play()          # "Daigan Games / presents", ~2.2 s of tween
 ...
 if is_instance_valid(_prewarm):
-	await _prewarm.finished     # a tela de título só começa depois do prewarm
+	await _prewarm.finished     # the title screen only starts after the prewarm
 state = S.TITLE
 _title.play_intro()
 ```
 
-`Prewarm.wanted()` é `DisplayServer.get_name() != "headless" and not Engine.is_editor_hint()`, ou seja, sempre verdadeiro no Switch. O prewarm roda em paralelo ao splash, mas o título só avança quando ele termina.
+`Prewarm.wanted()` is `DisplayServer.get_name() != "headless" and not Engine.is_editor_hint()`, that is, always true on the Switch. The prewarm runs in parallel with the splash, but the title only advances when it finishes.
 
-**[FATO] Como o % é calculado** (`scripts/front/prewarm.gd`, `start()`):
+**[FACT] How the % is computed** (`scripts/front/prewarm.gd`, `start()`):
 
 ```gdscript
 func start() -> void :
@@ -72,41 +72,41 @@ func start() -> void :
 	finished.emit()
 ```
 
-- Emite **0.0** no início e **só emite 0.1 depois de `prepare_shared()` e de todo o `_warm_shader_zoo()` terminarem**. Dentro dessas duas etapas não há nenhum `progressed.emit`. Logo, 0% fica fixo durante toda a primeira etapa, por construção.
-- A etapa seguinte (`_preload_scenes`) vai de 10% a 100%, por 6 cenas, usando `ResourceLoader.load_threaded_request` + `load_threaded_get_status` em laço com `await get_tree().process_frame`. O % dentro de cada cena vem do `progress[0]` do loader.
-- `Prewarm.start()` não tem timeout nem tratamento de erro: se um `await` nunca volta, o % nunca sai de 0 e o título nunca aparece.
+- It emits **0.0** at the start and **only emits 0.1 after `prepare_shared()` and the whole `_warm_shader_zoo()` finish**. Inside those two stages there is no `progressed.emit`. So 0% stays fixed during the whole first stage, by construction.
+- The next stage (`_preload_scenes`) goes from 10% to 100%, over 6 scenes, using `ResourceLoader.load_threaded_request` + `load_threaded_get_status` in a loop with `await get_tree().process_frame`. The % inside each scene comes from the loader's `progress[0]`.
+- `Prewarm.start()` has no timeout or error handling: if an `await` never returns, the % never leaves 0 and the title never appears.
 
-**[FATO] O que a etapa 0% → 10% faz** (`_warm_shader_zoo`):
+**[FACT] What the 0% → 10% stage does** (`_warm_shader_zoo`):
 
-1. `Vfx.prepare_shared()` calcula 3 imagens por pixel em GDScript via `AsyncAssets.cpu` (`WorkerThreadPool.add_task`, com espera por `process_frame`) e cria `ImageTexture`.
-2. Cria um `SubViewport` 64×64 com `render_target_update_mode = UPDATE_ALWAYS`, `msaa_3d = get_viewport().msaa_3d` (o projeto usa `anti_aliasing/quality/msaa_3d=2`, 4x), `DirectionalLight3D` com `shadow_enabled = true` (sombra direcional 2048) e `WorldEnvironment` com `overworld_env.tres`.
-3. Carrega 44 shaders 3D + 4 de canvas com `AsyncAssets.resource` (um por vez, `await`), mais 5 shaders inline, e instancia **um quad por shader**, com `await get_tree().process_frame` **após cada um**, ou seja, ~49 frames renderizados em sequência, cada um forçando a primeira compilação de pipeline daquele material.
-4. Depois: `arena_script.prepare()`, `picnic.prepare_assets()` (carrega sprites e dois áudios), cria picnic, bola, backdrop, `Sprite3D`, `Label3D`, e espera `process_frame` + `RenderingServer.frame_post_draw`.
+1. `Vfx.prepare_shared()` computes 3 images per pixel in GDScript through `AsyncAssets.cpu` (`WorkerThreadPool.add_task`, waiting on `process_frame`) and creates an `ImageTexture`.
+2. It creates a 64×64 `SubViewport` with `render_target_update_mode = UPDATE_ALWAYS`, `msaa_3d = get_viewport().msaa_3d` (the project uses `anti_aliasing/quality/msaa_3d=2`, 4x), a `DirectionalLight3D` with `shadow_enabled = true` (directional shadow 2048) and a `WorldEnvironment` with `overworld_env.tres`.
+3. It loads 44 3D shaders + 4 canvas shaders with `AsyncAssets.resource` (one at a time, `await`), plus 5 inline shaders, and instantiates **one quad per shader**, with `await get_tree().process_frame` **after each one**, that is, ~49 frames rendered in sequence, each forcing the first pipeline compilation for that material.
+4. Then: `arena_script.prepare()`, `picnic.prepare_assets()` (loads sprites and two audio files), creates the picnic, ball, backdrop, `Sprite3D`, `Label3D`, and waits for `process_frame` + `RenderingServer.frame_post_draw`.
 
-**[FATO] `AsyncAssets`** (`scripts/async_assets.gd`) só usa threads se `OS.has_feature("threads")`; senão cai para `load(path)` síncrono. Laço de espera:
+**[FACT] `AsyncAssets`** (`scripts/async_assets.gd`) only uses threads if `OS.has_feature("threads")`; otherwise it falls back to a synchronous `load(path)`. Wait loop:
 
 ```gdscript
 while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 	await tree.process_frame
 ```
 
-Sem limite de tempo.
+No time limit.
 
-**O que faria o % ficar em 0 por muito tempo** (do código): (a) a etapa inteira de shaders/sprites ainda está executando, lenta; (b) algum `await` não retorna (loader em `IN_PROGRESS` para sempre, task do pool que não termina, `frame_post_draw` que não dispara). Só o log distingue (a) de (b).
+**What would keep the % at 0 for a long time** (from the code): (a) the whole shaders/sprites stage is still running, slowly; (b) some `await` does not return (loader stuck in `IN_PROGRESS`, a pool task that never ends, a `frame_post_draw` that does not fire). Only the log distinguishes (a) from (b).
 
-**[FATO] O que a etapa seguinte carrega é pequeno.** Fecho de dependências das 6 cenas do prewarm (script `deps.py`, texto dos `.tscn`/`.tres`/`.gd`): 257 recursos, 168 scripts (1,7 MB de fonte), 4 `.jpg` (3,9 MB), 38 `.png`, 10 `.tscn`, ~3,8 MB de importados diretos. Não é o gargalo provável; o mundo (JSONs de mapa) só é lido depois, ao entrar no overworld.
+**[FACT] What the next stage loads is small.** Dependency closure of the 6 prewarm scenes (script `deps.py`, text of the `.tscn`/`.tres`/`.gd`): 257 resources, 168 scripts (1.7 MB of source), 4 `.jpg` (3.9 MB), 38 `.png`, 10 `.tscn`, ~3.8 MB of direct imports. It is not the likely bottleneck; the world (map JSONs) is only read later, when entering the overworld.
 
 ---
 
-## 2. Threads no template Switch
+## 2. Threads in the Switch template
 
-Fonte lido: `/work/bav/platform-overlay/*` e `/work/bav/build/godot` (Godot 4.7.2) no volume `pba-work`.
+Source read: `/work/bav/platform-overlay/*` and `/work/bav/build/godot` (Godot 4.7.2) in the `pba-work` volume.
 
-- **[FATO] Threads habilitadas.** `detect.py`: `"supported": ["threading", ...]`, `CPPDEFINES PTHREAD_ENABLED`. `SConstruct:187` `opts.Add(BoolVariable("threads", ..., True))` e `:1209` `CPPDEFINES THREADS_ENABLED`. `os.cpp:618`: `has_feature("threads")` retorna `true` se `THREADS_ENABLED`. Não há stub de `Thread`/`Mutex`. **Hipótese "o port não tem threads" não tem sustentação no código**; `AsyncAssets` não cai no modo síncrono.
-- **[FATO] Núcleos.** `os_switch.h:39`: `get_processor_count() const override { return 3; }` (valor fixo).
-- **[FATO] Pool de workers.** `worker_thread_pool.cpp`: `max_low_priority_threads = CLAMP(count * ratio, 1, count - 1)`; `main.cpp:2144` lê `threading/worker_pool/max_threads` e `low_priority_thread_ratio` (o projeto não os define). O tamanho vem de `OS::get_default_thread_pool_size()`; não li essa função, então o valor exato do pool **não está verificado** (esperado 3 se usa `get_processor_count()`).
-- **[FATO] Sem afinidade/prioridade de núcleo** no código do overlay para os workers do Godot (`grep` por `affin|CoreMask|svcSetThreadCoreMask|sched_` em `shim/`, `libc_stubs.cpp`, `os_switch.cpp`, `godot_switch.cpp`, `switch_wrap.*`: nada). Só o áudio usa `svcSetThreadPriority(…, 0x2B)`. O comportamento padrão de núcleo/prioridade dos pthreads do libnx **não foi verificado**.
-- **[FATO] CPU boost solto antes do jogo rodar.** `godot_switch.cpp`:
+- **[FACT] Threads enabled.** `detect.py`: `"supported": ["threading", ...]`, `CPPDEFINES PTHREAD_ENABLED`. `SConstruct:187` `opts.Add(BoolVariable("threads", ..., True))` and `:1209` `CPPDEFINES THREADS_ENABLED`. `os.cpp:618`: `has_feature("threads")` returns `true` if `THREADS_ENABLED`. There is no `Thread`/`Mutex` stub. **The hypothesis "the port has no threads" has no support in the code**; `AsyncAssets` does not fall back to synchronous mode.
+- **[FACT] Cores.** `os_switch.h:39`: `get_processor_count() const override { return 3; }` (fixed value).
+- **[FACT] Worker pool.** `worker_thread_pool.cpp`: `max_low_priority_threads = CLAMP(count * ratio, 1, count - 1)`; `main.cpp:2144` reads `threading/worker_pool/max_threads` and `low_priority_thread_ratio` (the project does not define them). The size comes from `OS::get_default_thread_pool_size()`; I did not read that function, so the exact pool value is **not verified** (expected 3 if it uses `get_processor_count()`).
+- **[FACT] No core affinity/priority** in the overlay code for Godot's workers (`grep` for `affin|CoreMask|svcSetThreadCoreMask|sched_` in `shim/`, `libc_stubs.cpp`, `os_switch.cpp`, `godot_switch.cpp`, `switch_wrap.*`: nothing). Only audio uses `svcSetThreadPriority(…, 0x2B)`. The default core/priority behavior of libnx pthreads **was not verified**.
+- **[FACT] CPU boost released before the game runs.** `godot_switch.cpp`:
 
 ```cpp
 const Result boost = appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad);   // 1785 MHz
@@ -117,155 +117,155 @@ appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
 os.run();
 ```
 
-`Main::start()` instancia a cena principal e retorna antes do laço principal. O `Prewarm` (que roda em `os.run()`) portanto roda **sem** o modo `FastLoad`. Se o modo de boost nem é aceito para homebrew, o `printf` registra "invalid"; esse resultado fica no `logs.txt` (ver seção 5).
-- **[FATO] Build `release` com `-Os`, sem LTO.** `detect.py`: `if target == "template_release": CCFLAGS -Os`; `use_lto` default `False`. Isso favorece tamanho, não velocidade, e vale para glslang, VM do GDScript e decodificadores.
-- **[FATO] Render.** Vulkan Mobile via mesa-switch/NVK (build `mesa-26.2.4`, ver `docs/BUILD.md`). `TRACE("[BOOT] …")` do `godot_switch.cpp` **só existe em `DEBUG_ENABLED` ou `ENABLE_NXLINK`** (`switch_wrap.h:19`); no template release que usamos vira `((void)0)`. Só o `printf` do CPU-Boost e o que o jogo imprimir vai ao log.
-- **[HIPÓTESE]** Deadlock ou starvation do pool (por exemplo, o pool de 3 threads com `max_low_priority = 1` preso em tarefas de decodificação enquanto `AsyncAssets.resource` aguarda o loader). Contra: nenhum trecho lido mostra espera circular; a favor de investigar: o relato de "não sabemos se termina".
+`Main::start()` instantiates the main scene and returns before the main loop. The `Prewarm` (which runs in `os.run()`) therefore runs **without** `FastLoad` mode. If the boost mode is not even accepted for homebrew, the `printf` logs "invalid"; that result goes into `logs.txt` (see section 5).
+- **[FACT] `release` build with `-Os`, no LTO.** `detect.py`: `if target == "template_release": CCFLAGS -Os`; `use_lto` default `False`. This favors size, not speed, and applies to glslang, the GDScript VM and the decoders.
+- **[FACT] Rendering.** Vulkan Mobile via mesa-switch/NVK (build `mesa-26.2.4`, see `docs/BUILD.md`). The `TRACE("[BOOT] …")` in `godot_switch.cpp` **only exists with `DEBUG_ENABLED` or `ENABLE_NXLINK`** (`switch_wrap.h:19`); in the release template we use it becomes `((void)0)`. Only the CPU-Boost `printf` and whatever the game prints go to the log.
+- **[HYPOTHESIS]** Pool deadlock or starvation (for example, the 3-thread pool with `max_low_priority = 1` stuck on decoding tasks while `AsyncAssets.resource` waits on the loader). Against: no excerpt read shows a circular wait; in favor of investigating: the report "we do not know whether it finishes".
 
 ---
 
-## 3. Carga: o que pesa na inicialização
+## 3. Load: what weighs on startup
 
-**[FATO] Conteúdo do `.pck`** (script `pckls.py` sobre o `.pck` de `dist/`, só leitura do índice): 23 256 arquivos, formato 4, engine 4.7.2.
+**[FACT] Content of the `.pck`** (script `pckls.py` over the `dist/` `.pck`, reading only the index): 23 256 files, format 4, engine 4.7.2.
 
-| Tipo | Arquivos | Bytes |
+| Type | Files | Bytes |
 | --- | --- | --- |
 | `.ctex` (ETC2/ASTC) | 8 520 | 188 487 602 |
 | `.json` | 753 | 89 453 835 |
 | `.oggvorbisstr` | 250 | 32 738 404 |
 | `.scn` | 1 670 | 29 362 079 |
-| `.gdc` (scripts compilados) | 508 | 4 166 294 |
+| `.gdc` (compiled scripts) | 508 | 4 166 294 |
 | `.gdshader` | 48 | 112 458 |
 
-Nenhum `.s3tc.ctex` no `.pck` (compatível com o preset). Os JSONs de mapa somam ~82 MB (`data/maps`: `route_10.json` 9,7 MB, `route_23.json` 8,3 MB, `viridian_city.json` 7,4 MB). Maiores `.ctex`: ~5,7 MB cada (`colosseum_src…basecolor`, `hall_props_src…`, `indigo-arena-props…`).
+No `.s3tc.ctex` in the `.pck` (consistent with the preset). The map JSONs add up to ~82 MB (`data/maps`: `route_10.json` 9.7 MB, `route_23.json` 8.3 MB, `viridian_city.json` 7.4 MB). Largest `.ctex`: ~5.7 MB each (`colosseum_src…basecolor`, `hall_props_src…`, `indigo-arena-props…`).
 
-**O que entra no caminho do boot** (derivado do código acima):
+**What is on the boot path** (derived from the code above):
 
-1. **Boot splash estático** (`splash.png`) enquanto `Main::setup`/`Main::start` rodam: inclui inicialização do Vulkan/NVK, criação dos shaders internos do renderer Mobile e `_ready` dos 20 autoloads (parse de ~25 mil linhas de bytecode, JSONs pequenos). **[HIPÓTESE]** é o "ficou na tela do logo por um tempo".
-2. **Prewarm** (seção 1): compilação de shaders/pipelines.
-3. Tela de título, só depois.
+1. **Static boot splash** (`splash.png`) while `Main::setup`/`Main::start` run: includes Vulkan/NVK initialization, creation of the Mobile renderer's internal shaders and the `_ready` of the 20 autoloads (parsing ~25 thousand lines of bytecode, small JSONs). **[HYPOTHESIS]** this is the "it stayed on the logo screen for a while".
+2. **Prewarm** (section 1): shader/pipeline compilation.
+3. Title screen, only afterwards.
 
-**Estimativas de custo (todas [HIPÓTESE], sem medida no console):**
+**Cost estimates (all [HYPOTHESIS], not measured on the console):**
 
-- **Compilação de shaders/pipelines.** Godot converte cada `.gdshader` em GLSL e compila para SPIR-V com glslang no CPU (A57 a ≤1,02 GHz sem boost, build `-Os`), e o NVK compila cada pipeline na primeira vez que o material é desenhado. O zoo desenha ~49 materiais com MSAA 4x e sombra. Mesmo com cache, a **primeira execução** não tem cache. É o candidato mais forte para os dois sintomas (logo longo e 0% longo).
-- **Cache de shaders e de pipelines** **[FATO]**: `rendering/shader_compiler/shader_cache/enabled` default `true` (`rendering_server.cpp:3690`; o projeto não sobrescreve). `renderer_compositor_rd.cpp:330-348` grava em `<shader_cache_path ou user://>/shader_cache`. Pipeline cache em `user://vulkan/pipelines.<id>.cache` (`rendering_device.cpp:8583`; `rendering/rendering_device/pipeline_cache/enable` lido no mesmo ponto). No Switch `user://` = `OS_Switch::get_data_path()` = `sdmc:/switch/PokemonBattleAdvanced/data`, então ambos ficam no SD. **Se esses arquivos existem e crescem depois da primeira execução, o cache funciona.** Isso é checagem de leitura no SD pelo dono.
-- **Parse de JSON grande.** `JSON.parse_string(FileAccess.get_file_as_string(...))` com 82 MB de mapas. **[FATO]** `world/ground_holes.gd` `_scan_maps()` lê e parseia **todos** os `data/maps/*.json` de forma síncrona no `_ready` do nó, quando o overworld é carregado (não no boot). **[HIPÓTESE]** isso deve custar muitos segundos a dezenas de segundos no Switch; é um segundo problema, que aparece depois do menu ("Novo jogo"/"Continuar"), não explica o 0% do boot.
-- **Decodificação de ~8,5 mil ctex.** Só acontece sob demanda (`load` de cada textura); no boot são carregadas poucas dezenas (fecho de 3,8 MB acima). Não é o gargalo do boot.
-- **Leitura do `.pck` (352 MB) no SD.** **[FATO]** índice com 23 256 entradas lido na abertura (`dir` em 350 108 032). **[HIPÓTESE]** custo de abrir o índice é de alguns segundos no máximo; a leitura sequencial do SD não deveria dominar no boot. Depende do cartão e do sistema de arquivos (FAT32/exFAT), **não medido**.
-- **Rede.** `Analytics.app_opened()` dispara `HTTPRequest` (timeout 20 s) sem rede; assíncrono, não deveria bloquear o loop. Baixa probabilidade.
+- **Shader/pipeline compilation.** Godot converts each `.gdshader` to GLSL and compiles it to SPIR-V with glslang on the CPU (A57 at ≤1.02 GHz without boost, `-Os` build), and NVK compiles each pipeline the first time the material is drawn. The zoo draws ~49 materials with 4x MSAA and shadows. Even with a cache, the **first run** has no cache. It is the strongest candidate for both symptoms (long logo and long 0%).
+- **Shader and pipeline cache** **[FACT]**: `rendering/shader_compiler/shader_cache/enabled` defaults to `true` (`rendering_server.cpp:3690`; the project does not override it). `renderer_compositor_rd.cpp:330-348` writes to `<shader_cache_path ou user://>/shader_cache`. Pipeline cache in `user://vulkan/pipelines.<id>.cache` (`rendering_device.cpp:8583`; `rendering/rendering_device/pipeline_cache/enable` read at the same point). On the Switch `user://` = `OS_Switch::get_data_path()` = `sdmc:/switch/PokemonBattleAdvanced/data`, so both live on the SD. **If these files exist and grow after the first run, the cache works.** That is a read check on the SD for the owner.
+- **Large JSON parsing.** `JSON.parse_string(FileAccess.get_file_as_string(...))` with 82 MB of maps. **[FACT]** `world/ground_holes.gd` `_scan_maps()` reads and parses **all** `data/maps/*.json` synchronously in the node's `_ready`, when the overworld is loaded (not at boot). **[HYPOTHESIS]** this should cost several seconds to tens of seconds on the Switch; it is a second problem, which shows up after the menu ("Novo jogo"/"Continuar"), and does not explain the boot's 0%.
+- **Decoding ~8.5 thousand ctex.** Only happens on demand (`load` of each texture); at boot only a few dozen are loaded (the 3.8 MB closure above). It is not the boot bottleneck.
+- **Reading the `.pck` (352 MB) from the SD.** **[FACT]** index with 23 256 entries read on open (`dir` at 350 108 032). **[HYPOTHESIS]** opening the index costs a few seconds at most; sequential SD reading should not dominate at boot. It depends on the card and the file system (FAT32/exFAT), **not measured**.
+- **Network.** `Analytics.app_opened()` fires an `HTTPRequest` (20 s timeout) with no network; asynchronous, it should not block the loop. Low probability.
 
 ---
 
-## 4. O logo anima ou congela? O que cada caso indica
+## 4. Does the logo animate or freeze? What each case indicates
 
-**[FATO]** `Splash` ("Daigan Games / presents") é um `Tween` (0,5 + 1,0 + 0,4 + 0,3 s) e o widget `PkLoading` gira a bola no `_process` (`_spin += delta * SPIN_RATE`). Ambos dependem do laço principal rodar frames.
+**[FACT]** `Splash` ("Daigan Games / presents") is a `Tween` (0.5 + 1.0 + 0.4 + 0.3 s) and the `PkLoading` widget spins the ball in `_process` (`_spin += delta * SPIN_RATE`). Both depend on the main loop running frames.
 
-| Observação do dono | O que indica | Hipótese favorecida |
+| Owner's observation | What it indicates | Favored hypothesis |
 | --- | --- | --- |
-| Logo estático (boot splash) por muito tempo, antes de qualquer animação, e só depois aparecem "Daigan Games" e o loading | `Main::setup`/`Main::start` demorando (init do renderer, shaders internos, autoloads) | compilação de shaders internos / carga de scripts, sem relação com o `Prewarm` |
-| "Daigan Games presents" faz fade, mas a bola do loading gira aos soquinhos (poucos fps) e o % fica em 0 | laço principal vivo, frames muito lentos | zoo de shaders (um frame por shader) lento: compilação de pipeline |
-| A bola do loading **para de girar** por vários segundos e volta | thread principal bloqueada em chamada síncrona (submissão/compilação de pipeline, `wait_for_task_completion`) | compilação síncrona no NVK, ou `AsyncAssets.cpu` esperando |
-| Bola gira normalmente (≈60 fps), % em 0 por minutos | thread principal livre, `Prewarm` esperando algo que não termina | espera de `load_threaded_get_status` ou task do pool que nunca completa (H3) |
-| Congelou por completo, nada responde (sem animação, botões sem reação) | thread principal bloqueada para sempre ou travamento do sistema | deadlock / driver |
+| Static logo (boot splash) for a long time, before any animation, and only afterwards "Daigan Games" and the loading appear | `Main::setup`/`Main::start` taking long (renderer init, internal shaders, autoloads) | internal shader compilation / script loading, unrelated to `Prewarm` |
+| "Daigan Games presents" fades, but the loading ball spins in jerks (few fps) and the % stays at 0 | main loop alive, very slow frames | slow shader zoo (one frame per shader): pipeline compilation |
+| The loading ball **stops spinning** for several seconds and comes back | main thread blocked on a synchronous call (pipeline submission/compilation, `wait_for_task_completion`) | synchronous compilation in NVK, or `AsyncAssets.cpu` waiting |
+| Ball spins normally (≈60 fps), % at 0 for minutes | main thread free, `Prewarm` waiting on something that does not finish | wait on `load_threaded_get_status` or a pool task that never completes (H3) |
+| Fully frozen, nothing responds (no animation, buttons do nothing) | main thread blocked forever or a system hang | deadlock / driver |
 
-**Observação do código:** o título só começa depois do `Prewarm`; mas **outras telas podem aparecer antes** dele, em particular o aviso de privacidade (`Analytics.needs_notice()` → `_dialog.say(...)`), que roda **antes** de o `Prewarm` ser criado. Por isso a ordem das telas relatadas importa.
+**Note from the code:** the title only starts after `Prewarm`; but **other screens may appear before** it, in particular the privacy notice (`Analytics.needs_notice()` → `_dialog.say(...)`), which runs **before** `Prewarm` is created. That is why the order of the reported screens matters.
 
-**Perguntas ao dono que desempatam** (responder sem rebuild):
+**Questions for the owner that break the tie** (answerable without a rebuild):
 
-1. O que apareceu e em que ordem: tela fixa com o logo (qual imagem?), "Daigan Games presents", aviso de dados/analytics, título, menu?
-2. O logo/bola do "Loading…" gira suave, gira em saltos, ou fica parado?
-3. Há música ou som durante o 0%? Os botões respondem (por exemplo, abrir o menu)?
-4. Quanto tempo você esperou no total? Terminou algum dia (chegou ao título)? Em que % chegou?
-5. Foi aberto pelo hbmenu com R pressionado (modo título), portátil ou na dock? Foi a primeira vez que abriu?
-6. Abriu uma segunda vez? Foi mais rápido?
-7. A pasta `sdmc:/switch/PokemonBattleAdvanced/` agora tem `logs.txt`, `data/shader_cache/`, `data/vulkan/pipelines.*.cache`? Qual o tamanho e a data de cada um?
+1. What appeared and in what order: a fixed screen with the logo (which image?), "Daigan Games presents", the data/analytics notice, the title, the menu?
+2. Does the "Loading…" logo/ball spin smoothly, spin in jumps, or stand still?
+3. Is there music or sound during the 0%? Do the buttons respond (for example, opening the menu)?
+4. How long did you wait in total? Did it ever finish (reach the title)? What % did it reach?
+5. Was it opened from hbmenu with R held (title mode), handheld or docked? Was it the first time it was opened?
+6. Did you open it a second time? Was it faster?
+7. Does the folder `sdmc:/switch/PokemonBattleAdvanced/` now have `logs.txt`, `data/shader_cache/`, `data/vulkan/pipelines.*.cache`? What are the size and date of each?
 
 ---
 
-## 5. Build de diagnóstico (somente descrição; nada foi gerado)
+## 5. Diagnostic build (description only; nothing was generated)
 
-### 5.0 Sem build novo: o que o dono já pode devolver
+### 5.0 With no new build: what the owner can already send back
 
-**[FATO]** O template já grava um log com timestamp. `godot_switch.cpp`: quando `nxlinkStdio()` falha (o caso offline), chama `nx::init_file_logging_from_argv`, que abre `<pasta do .nro>/logs.txt` em modo `"w"` (**sobrescrito a cada boot**), redireciona `stdout` e `stderr` e escreve cada linha com prefixo `[segundos.milissegundos]` desde o início, com `fflush` em cada escrita (`switch_wrap.cpp:42-61,120-143`). Assim, o `logs.txt` da última execução em `sdmc:/switch/PokemonBattleAdvanced/logs.txt` **já deve existir**. Peça esse arquivo, junto com a listagem de `data/shader_cache` e `data/vulkan` (tamanho e data). Não precisa de rebuild.
+**[FACT]** The template already writes a timestamped log. `godot_switch.cpp`: when `nxlinkStdio()` fails (the offline case), it calls `nx::init_file_logging_from_argv`, which opens `<folder of the .nro>/logs.txt` in `"w"` mode (**overwritten on every boot**), redirects `stdout` and `stderr` and writes each line with a `[segundos.milissegundos]` prefix since startup, with `fflush` on every write (`switch_wrap.cpp:42-61,120-143`). So the `logs.txt` from the last run at `sdmc:/switch/PokemonBattleAdvanced/logs.txt` **should already exist**. Ask for that file, together with the listing of `data/shader_cache` and `data/vulkan` (size and date). No rebuild needed.
 
-**[FATO, não testado no console]** O jogo já tem um perfilador ligado por `--p1` (`scripts/perf/p1_prof.gd`): com `--p1` em `args.txt`, `P1Prof.boot()` (chamado em `transitions.gd:26`) imprime `[P1] platform os=… driver=… gpu=… cpus=… threads=… feature_threads=…` e `Prewarm` imprime `[P1] boot prewarm shader zoo: N ms` **ao final** do zoo. O template lê `args.txt` na pasta do `.nro` (`switch_wrap.cpp:167-188`, tokens separados por espaço). Teste sem build: criar `sdmc:/switch/PokemonBattleAdvanced/args.txt` com a linha `--p1 --verbose` e abrir de novo. `--verbose` imprime, por exemplo, `WorkerThreadPool: N threads, M max low-priority` e o tamanho do cache de pipelines no início. Limite: se o zoo nunca termina, o `span` do zoo nunca é impresso; por isso a seção 5.1.
+**[FACT, not tested on the console]** The game already has a profiler turned on by `--p1` (`scripts/perf/p1_prof.gd`): with `--p1` in `args.txt`, `P1Prof.boot()` (called in `transitions.gd:26`) prints `[P1] platform os=… driver=… gpu=… cpus=… threads=… feature_threads=…` and `Prewarm` prints `[P1] boot prewarm shader zoo: N ms` **at the end** of the zoo. The template reads `args.txt` in the `.nro` folder (`switch_wrap.cpp:167-188`, tokens separated by spaces). Test with no build: create `sdmc:/switch/PokemonBattleAdvanced/args.txt` with the line `--p1 --verbose` and open again. `--verbose` prints, for example, `WorkerThreadPool: N threads, M max low-priority` and the pipeline cache size at startup. Limit: if the zoo never finishes, the zoo's `span` is never printed; hence section 5.1.
 
-(Escrever no SD é ação do dono; eu não toquei no SD.)
+(Writing to the SD is the owner's action; I did not touch the SD.)
 
-### 5.1 Build de diagnóstico (a gerar numa fase futura, após o dono dizer sim)
+### 5.1 Diagnostic build (to be generated in a future phase, after the owner says yes)
 
-Mudanças só de instrumentação, sem alterar comportamento. Todas gravam via `print`, que já vai para `logs.txt` com timestamp de ms.
+Instrumentation-only changes, with no behavior change. All of them write through `print`, which already goes to `logs.txt` with a ms timestamp.
 
-| Onde | O que medir | Como |
+| Where | What to measure | How |
 | --- | --- | --- |
-| `project.godot` (cópia em `work/port`) | log do Godot e erros no mesmo lugar | opcional: `debug/file_logging/enable_file_logging=true` (grava `user://logs/godot.log`); o `logs.txt` já cobre `print` e erros |
-| Primeiro autoload (`settings.gd` `_ready`) e último (`discord_presence.gd` `_ready`) | duração do `Main::start` + autoloads | `print("[DBG] autoload N <nome> t=%d ms" % Time.get_ticks_msec())` no começo de cada `_ready` dos 20 autoloads |
-| `front_end.gd` `_ready` | marcos: notice, `Prewarm.start`, splash começa/termina, `await _prewarm.finished` entra/sai | `print("[DBG] front_end <marco> t=%d")` |
-| `prewarm.gd` `start()` | início/fim de `prepare_shared`, do zoo, de `_preload_scenes` | `Time.get_ticks_msec()` antes/depois de cada `await` |
-| `prewarm.gd` `_warm_shader_zoo()` | tempo de cada shader e de cada frame | no laço `for i in shaders.size()`: tempo de `AsyncAssets.resource(path)` por shader e do `await process_frame`, com o nome do `.gdshader` |
-| `prewarm.gd` `_preload_scenes()` | cada `load_threaded_request` e a evolução de `prog[0]` | log por cena: request OK/erro, status final, tempo |
-| `async_assets.gd` `resource()` e `cpu()` | espera longa em laço | contar frames no `while`; se passar de N frames, imprimir `path`, status e `WorkerThreadPool.is_task_completed` |
-| **Heartbeat** (um nó `Timer`/`_process` no `front_end`) | distingue "congelado" de "lento" | a cada 1 s: `print("[DBG] hb t=%d fps=%d frames=%d mem=%.0fMB")` usando `Engine.get_frames_per_second()`, `Engine.get_frames_drawn()`, `OS.get_static_memory_usage()` |
-| Heartbeat do pool | pool preso | `print` de `WorkerThreadPool` indisponível por API; aproximar com `is_task_completed` dos tasks em curso do `AsyncAssets` |
-| `PkLoading.stage` | quando o % muda | `print("[DBG] stage %.3f t=%d")` |
-| Pipeline/shader cache | se grava e lê | no início do boot: `print` de `FileAccess.file_exists`/tamanho de `user://vulkan/pipelines.*.cache` e do conteúdo de `user://shader_cache` (via `DirAccess`), e de novo ao fim do `Prewarm` |
-| Plataforma | threads e núcleos | `P1Prof.platform()` (já existe) forçado, mais `OS.get_processor_count()` e `OS.has_feature("threads")` |
+| `project.godot` (copy in `work/port`) | Godot's log and errors in the same place | optional: `debug/file_logging/enable_file_logging=true` (writes `user://logs/godot.log`); `logs.txt` already covers `print` and errors |
+| First autoload (`settings.gd` `_ready`) and last (`discord_presence.gd` `_ready`) | duration of `Main::start` + autoloads | `print("[DBG] autoload N <nome> t=%d ms" % Time.get_ticks_msec())` at the start of each `_ready` of the 20 autoloads |
+| `front_end.gd` `_ready` | milestones: notice, `Prewarm.start`, splash starts/ends, `await _prewarm.finished` enters/exits | `print("[DBG] front_end <marco> t=%d")` |
+| `prewarm.gd` `start()` | start/end of `prepare_shared`, of the zoo, of `_preload_scenes` | `Time.get_ticks_msec()` before/after each `await` |
+| `prewarm.gd` `_warm_shader_zoo()` | time of each shader and each frame | in the `for i in shaders.size()` loop: time of `AsyncAssets.resource(path)` per shader and of the `await process_frame`, with the `.gdshader` name |
+| `prewarm.gd` `_preload_scenes()` | each `load_threaded_request` and the evolution of `prog[0]` | log per scene: request OK/error, final status, time |
+| `async_assets.gd` `resource()` and `cpu()` | long wait in a loop | count frames in the `while`; past N frames, print `path`, status and `WorkerThreadPool.is_task_completed` |
+| **Heartbeat** (a `Timer`/`_process` node in `front_end`) | tells "frozen" from "slow" | every 1 s: `print("[DBG] hb t=%d fps=%d frames=%d mem=%.0fMB")` using `Engine.get_frames_per_second()`, `Engine.get_frames_drawn()`, `OS.get_static_memory_usage()` |
+| Pool heartbeat | stuck pool | a `print` of `WorkerThreadPool` is not available through the API; approximate with `is_task_completed` of `AsyncAssets`'s in-flight tasks |
+| `PkLoading.stage` | when the % changes | `print("[DBG] stage %.3f t=%d")` |
+| Pipeline/shader cache | whether it writes and reads | at boot start: `print` of `FileAccess.file_exists`/size of `user://vulkan/pipelines.*.cache` and of the content of `user://shader_cache` (through `DirAccess`), and again at the end of `Prewarm` |
+| Platform | threads and cores | `P1Prof.platform()` (already exists) forced, plus `OS.get_processor_count()` and `OS.has_feature("threads")` |
 
-Protocolo de uso: (1) primeira execução com `data/` apagado (cache frio) e deixar até 10 min; (2) copiar `logs.txt`; (3) segunda execução (cache quente) e copiar `logs.txt` de novo. A comparação frio × quente separa compilação de shaders de outras causas.
+Usage protocol: (1) first run with `data/` deleted (cold cache) and leave it for up to 10 min; (2) copy `logs.txt`; (3) second run (warm cache) and copy `logs.txt` again. Comparing cold × warm separates shader compilation from other causes.
 
-Riscos da instrumentação: cada `print` faz `fflush` no SD (milissegundos cada); manter o heartbeat em 1 Hz e evitar `print` dentro de laços por frame além do necessário. O `logs.txt` é sobrescrito a cada boot: copie antes de abrir de novo.
-
----
-
-## 6. Hipóteses ranqueadas
-
-Ainda sem causa raiz confirmada. Cada uma com evidência e teste mínimo.
-
-### H1. Compilação de shaders/pipelines na primeira execução (zoo do Prewarm e init do renderer)
-- **A favor [FATO]:** o % só sai de 0 depois do zoo inteiro (`start()`); o zoo renderiza ~49 materiais um por frame, com MSAA 4x e sombra direcional 2048; caches de shader e pipeline estão ativados e vão para o SD (`user://shader_cache`, `user://vulkan`), logo a primeira execução parte sem cache; CPU no clock base durante o Prewarm (boost solto antes) e build `-Os`.
-- **A favor [HIPÓTESE]:** NVK/glslang são lentos em A57; o logo prolongado antes do splash também cabe aqui (shaders internos do renderer).
-- **Contra:** nada lido prova o tempo; se houver cache quente e continuar lento, H1 perde força.
-- **Teste mínimo:** abrir duas vezes seguidas com `args.txt` = `--p1 --verbose` e comparar `logs.txt` (linha `boot prewarm shader zoo: N ms` e timestamps); conferir se `data/shader_cache` e `data/vulkan/pipelines.*.cache` aparecem depois da 1ª execução. Se a 2ª execução for muito mais rápida, H1 está confirmada.
-
-### H2. Clock de CPU baixo durante o Prewarm
-- **A favor [FATO]:** `appletSetCpuBoostMode(Normal)` é chamado quando `Main::start()` retorna, antes de `os.run()`; o Prewarm roda depois.
-- **Contra:** o efeito exato (1785 MHz × 1020 MHz) e se o modo é aceito para homebrew não foram medidos; o log deve ter a linha `CPU-Boost (1785 MHz) at main start: success|invalid`.
-- **Teste mínimo:** ler essa linha no `logs.txt`; num build de diagnóstico, manter `FastLoad` até `Prewarm.finished` e comparar o tempo do zoo (essa mudança é experimento, não correção).
-
-### H3. Espera que nunca termina (loader/pool de threads)
-- **A favor [FATO]:** laços sem timeout em `AsyncAssets.resource`, `AsyncAssets.cpu` e `_preload_scenes`; pool pequeno (3 núcleos, max 1 baixa prioridade); relato "não sabemos se termina".
-- **Contra [FATO]:** threads habilitadas no template, `has_feature("threads")` é `true`; nada no código mostra espera circular.
-- **Teste mínimo:** heartbeat + contador de frames dentro de `AsyncAssets` (seção 5.1). Sinal: bola girando a ~60 fps, % em 0, e um `path` repetido no log por minutos. No `logs.txt` atual: última linha `[P1]`/erro antes de o log parar de crescer.
-
-### H4. Trabalho pesado antes do primeiro frame de jogo (autoloads e scripts)
-- **A favor [FATO]:** 20 autoloads, ~25 mil linhas de bytecode, cascata de `preload`; boot splash estático enquanto `Main::start` roda.
-- **Contra:** o relato descreve também o loading em 0%, que é do `Prewarm` (H1/H3); `Main::start` roda com boost de CPU ligado.
-- **Teste mínimo:** marcas de tempo no primeiro e último autoload (5.1) ou, sem build, o timestamp da primeira linha `[P1]`/de jogo no `logs.txt`.
-
-### H5. Leitura do `.pck` e das texturas no SD (lenta)
-- **A favor [HIPÓTESE]:** `.pck` de 352 MB, 23 256 arquivos, SD de velocidade desconhecida.
-- **Contra [FATO]:** o boot toca poucos MB (3,8 MB de importados diretos no fecho das 6 cenas).
-- **Teste mínimo:** `dd`-like no console não é viável; comparar tempo de `prepare_shared`/`picnic.prepare_assets` no log (poucos MB) com o tempo do zoo.
-
-### H6. Memória
-- **A favor:** só a hipótese de o jogo rodar em modo applet ou com pouca RAM; MSAA 4x + shadow 2048 no `SubViewport` do zoo.
-- **Contra:** o `.nro` aborta em applet (`godot_switch.cpp` mostra o splash e sai); estouro de memória costuma derrubar o processo, não lentificar.
-- **Teste mínimo:** linha `mem=` do heartbeat e relatório em `sdmc:/atmosphere/crash_reports/`.
-
-### H7. Rede offline (Analytics)
-- **A favor:** `HTTPRequest` com timeout de 20 s ao abrir.
-- **Contra:** assíncrono; não bloqueia o laço principal; não tem relação com o %.
-- **Teste mínimo:** `args.txt` com `--no-analytics` (já suportado em `analytics.gd`) e comparar.
-
-### Problema separado, fora do boot (registrar para depois)
-`world/ground_holes.gd` parseia ~82 MB de JSON de mapas de forma síncrona ao entrar no overworld. Deve produzir uma pausa longa em "Novo jogo/Continuar". Não é a causa do 0%; vale medir com `--p1` (`go_to … change_scene`).
+Instrumentation risks: each `print` does an `fflush` to the SD (milliseconds each); keep the heartbeat at 1 Hz and avoid `print` inside per-frame loops beyond what is needed. `logs.txt` is overwritten on every boot: copy it before opening again.
 
 ---
 
-## 7. O que ficou verificado e o que não
+## 6. Ranked hypotheses
 
-**Verificado (leitura):** estrutura de boot; cálculo do % e o ponto em que ele sai de 0; threads habilitadas no template; 3 núcleos fixos; CPU boost solto antes do Prewarm; build release `-Os`; conteúdo e tamanhos do `.pck`; locais dos caches; existência do `logs.txt` com timestamp e do `--p1`.
+Still no confirmed root cause. Each one with evidence and a minimal test.
 
-**Não verificado:** qualquer tempo real no console; se o boost é aceito; tamanho efetivo do pool de workers; núcleo/prioridade dos pthreads; custo real do NVK; se `args.txt` com `--p1`/`--verbose` é aceito sem erro pelo parser de argumentos do Godot nesta build; se o boot termina; o que o dono realmente viu na tela.
+### H1. Shader/pipeline compilation on the first run (Prewarm zoo and renderer init)
+- **In favor [FACT]:** the % only leaves 0 after the whole zoo (`start()`); the zoo renders ~49 materials one per frame, with 4x MSAA and a 2048 directional shadow; the shader and pipeline caches are enabled and go to the SD (`user://shader_cache`, `user://vulkan`), so the first run starts without a cache; CPU at base clock during the Prewarm (boost released earlier) and an `-Os` build.
+- **In favor [HYPOTHESIS]:** NVK/glslang are slow on A57; the prolonged logo before the splash also fits here (the renderer's internal shaders).
+- **Against:** nothing read proves the time; if there is a warm cache and it is still slow, H1 loses strength.
+- **Minimal test:** open twice in a row with `args.txt` = `--p1 --verbose` and compare `logs.txt` (the line `boot prewarm shader zoo: N ms` and timestamps); check whether `data/shader_cache` and `data/vulkan/pipelines.*.cache` appear after the 1st run. If the 2nd run is much faster, H1 is confirmed.
 
-Arquivos de apoio (scratch, não versionados): `/tmp/pba-scratch/pckls.py`, `/tmp/pba-scratch/deps.py`.
+### H2. Low CPU clock during the Prewarm
+- **In favor [FACT]:** `appletSetCpuBoostMode(Normal)` is called when `Main::start()` returns, before `os.run()`; the Prewarm runs afterwards.
+- **Against:** the exact effect (1785 MHz × 1020 MHz) and whether the mode is accepted for homebrew were not measured; the log should have the line `CPU-Boost (1785 MHz) at main start: success|invalid`.
+- **Minimal test:** read that line in `logs.txt`; in a diagnostic build, keep `FastLoad` until `Prewarm.finished` and compare the zoo time (this change is an experiment, not a fix).
+
+### H3. A wait that never ends (loader/thread pool)
+- **In favor [FACT]:** loops with no timeout in `AsyncAssets.resource`, `AsyncAssets.cpu` and `_preload_scenes`; a small pool (3 cores, max 1 low priority); the report "we do not know whether it finishes".
+- **Against [FACT]:** threads enabled in the template, `has_feature("threads")` is `true`; nothing in the code shows a circular wait.
+- **Minimal test:** heartbeat + frame counter inside `AsyncAssets` (section 5.1). Signal: ball spinning at ~60 fps, % at 0, and a `path` repeated in the log for minutes. In the current `logs.txt`: the last `[P1]`/error line before the log stops growing.
+
+### H4. Heavy work before the first game frame (autoloads and scripts)
+- **In favor [FACT]:** 20 autoloads, ~25 thousand lines of bytecode, a `preload` cascade; static boot splash while `Main::start` runs.
+- **Against:** the report also describes the loading at 0%, which belongs to `Prewarm` (H1/H3); `Main::start` runs with the CPU boost on.
+- **Minimal test:** timestamps in the first and last autoload (5.1) or, with no build, the timestamp of the first `[P1]`/game line in `logs.txt`.
+
+### H5. Slow reading of the `.pck` and textures from the SD
+- **In favor [HYPOTHESIS]:** a 352 MB `.pck`, 23 256 files, an SD of unknown speed.
+- **Against [FACT]:** the boot touches a few MB (3.8 MB of direct imports in the closure of the 6 scenes).
+- **Minimal test:** a `dd`-like test on the console is not viable; compare the time of `prepare_shared`/`picnic.prepare_assets` in the log (a few MB) with the zoo time.
+
+### H6. Memory
+- **In favor:** only the hypothesis that the game runs in applet mode or with little RAM; 4x MSAA + 2048 shadow in the zoo's `SubViewport`.
+- **Against:** the `.nro` aborts in applet mode (`godot_switch.cpp` shows the splash and exits); running out of memory usually crashes the process rather than slowing it down.
+- **Minimal test:** the heartbeat's `mem=` line and the report in `sdmc:/atmosphere/crash_reports/`.
+
+### H7. Offline network (Analytics)
+- **In favor:** `HTTPRequest` with a 20 s timeout on open.
+- **Against:** asynchronous; does not block the main loop; unrelated to the %.
+- **Minimal test:** `args.txt` with `--no-analytics` (already supported in `analytics.gd`) and compare.
+
+### Separate problem, outside the boot (record for later)
+`world/ground_holes.gd` parses ~82 MB of map JSON synchronously when entering the overworld. It should produce a long pause on "Novo jogo/Continuar". It is not the cause of the 0%; worth measuring with `--p1` (`go_to … change_scene`).
+
+---
+
+## 7. What was verified and what was not
+
+**Verified (reading):** boot structure; the % computation and the point where it leaves 0; threads enabled in the template; 3 fixed cores; CPU boost released before the Prewarm; `-Os` release build; `.pck` content and sizes; cache locations; existence of the timestamped `logs.txt` and of `--p1`.
+
+**Not verified:** any real time on the console; whether the boost is accepted; the effective worker pool size; pthread core/priority; NVK's real cost; whether `args.txt` with `--p1`/`--verbose` is accepted without error by Godot's argument parser in this build; whether the boot finishes; what the owner actually saw on screen.
+
+Support files (scratch, not versioned): `pckls.py`, `deps.py`.

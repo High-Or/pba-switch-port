@@ -1,167 +1,167 @@
-# Plano do port: Pokémon Battle Advanced para Nintendo Switch (.nro)
+# Port plan: Pokémon Battle Advanced for Nintendo Switch (.nro)
 
-Fase 1: preparar e documentar. Nada foi compilado. Uso pessoal; não distribuir o .pck nem binários do jogo.
-Data: 2026-11-30. Fontes lidas em 2026-11-30 (README, scripts e docs dos repositórios, via curl/API do GitHub).
+Phase 1: prepare and document. Nothing was compiled. Personal use; do not distribute the .pck or the game's binaries.
+Date: 2026-11-30. Sources read on 2026-11-30 (README, scripts and docs from the repositories, via curl/the GitHub API).
 
-## 1. Decisão resumida
+## 1. Summary of the decision
 
-- Base: `bavvtm/godot-platform-switch` (MIT, Godot 4.7.2-stable, Vulkan Mobile via mesa-switch/NVK, testado em Switch Lite e OLED).
-- O jogo usa o renderer **Mobile** (Vulkan). O template do `bavvtm` também inclui Compatibility (GLES3; README: funciona de saída), então o renderer não é limitado ao Vulkan. Só `bavvtm` e `calosguilherme` entregam Vulkan Mobile; o `calosguilherme` ainda cai para OpenGL (Compatibility) se o Vulkan falhar.
-- A engine do pck é 4.7.1; a base exige 4.7.2. O Godot instalado na máquina já é 4.7.2 (`godot --version` = `4.7.2.stable.official.ed1daf0bf`). Carregar um pck 4.7.1 numa engine 4.7.2 é plausível (mesmo formato 4), mas **não foi testado**.
-- Os scripts do pck (.gdc) rodam por bytecode. Se o pck original for reaproveitado, o bytecode 4.7.1 precisa ser aceito pela 4.7.2. Não verificado. Alternativa: reexportar o projeto recuperado com o editor 4.7.2 (ver seção 6).
+- Base: `bavvtm/godot-platform-switch` (MIT, Godot 4.7.2-stable, Vulkan Mobile via mesa-switch/NVK, tested on Switch Lite and OLED).
+- The game uses the **Mobile** renderer (Vulkan). The `bavvtm` template also includes Compatibility (GLES3; README: works out of the box), so the renderer is not limited to Vulkan. Only `bavvtm` and `calosguilherme` deliver Vulkan Mobile; `calosguilherme` also falls back to OpenGL (Compatibility) if Vulkan fails.
+- The pck's engine is 4.7.1; the base requires 4.7.2. The Godot installed on the machine is already 4.7.2 (`godot --version` = `4.7.2.stable.official.ed1daf0bf`). Loading a 4.7.1 pck in a 4.7.2 engine is plausible (same format 4), but **it was not tested**.
+- The pck's scripts (.gdc) run as bytecode. If the original pck is reused, the 4.7.1 bytecode must be accepted by 4.7.2. Not verified. Alternative: re-export the recovered project with the 4.7.2 editor (see section 6).
 
-## 2. Comparação dos três repositórios
+## 2. Comparison of the three repositories
 
 | Item | bavvtm/godot-platform-switch | calosguilherme/godot-switch-nro | StevensND/mmxregenesis_nx |
 | --- | --- | --- | --- |
-| O que é | Plataforma `switch` para Godot 4.7.2 + exportador (GDExtension de editor) | Plataforma `switch` para Godot 4.7.2 + CLI `gsn.py` que gera a pasta do SD | Wrapper `libnx` que carrega o binário **Android** do Mega Man X Regenesis |
-| Licença | MIT | NOASSERTION (sem licença clara) | NOASSERTION |
-| Renderer | Vulkan (Mobile e Forward+) via NVK; OpenGL ES 3 (Compatibility) | Vulkan Mobile (padrão) + OpenGL ES 3.2 Mesa 20.1 (reserva automática) | Vulkan/NVK; GLES3 conforme o motor Android |
-| Host de build | **Linux** (`setup.sh` usa `apt`, `build.sh` usa `nproc`); exportador só Linux/Windows. README: "macos is not supported" | Docker (imagem `devkitpro/devkita64` fixada por digest); scripts bash no Docker; Windows via WSL | Make + devkitA64; CI no GitHub Actions com a imagem `devkitpro/devkita64` |
-| Saída | `.nro` + `.pck` lado a lado, ou **fused** (pck dentro do romfs do .nro) | `meu-jogo.nro` + `meu-jogo.vulkan` + `meu-jogo.pck` (opção `embutir_pck`) | `.nro` + libs `.so` do APK ao lado |
-| GDExtension | Não: `dlopen` está stubado; só GDScript | Não: `compat/dlfcn.h` devolve nulo; só GDScript | Não se aplica (usa o motor Android pronto) |
-| Teste em hardware | Sim (Lite, OLED) | Sim, um jogo (doc `docs/testes.md`) | Sim (README) |
-| Serve para este jogo | **Sim** | Alternativa/plano B | Não (outro modelo, exige APK) |
+| What it is | `switch` platform for Godot 4.7.2 + exporter (editor GDExtension) | `switch` platform for Godot 4.7.2 + `gsn.py` CLI that generates the SD folder | `libnx` wrapper that loads the **Android** binary of Mega Man X Regenesis |
+| License | MIT | NOASSERTION (no clear license) | NOASSERTION |
+| Renderer | Vulkan (Mobile and Forward+) via NVK; OpenGL ES 3 (Compatibility) | Vulkan Mobile (default) + OpenGL ES 3.2 Mesa 20.1 (automatic fallback) | Vulkan/NVK; GLES3 depending on the Android engine |
+| Build host | **Linux** (`setup.sh` uses `apt`, `build.sh` uses `nproc`); exporter only Linux/Windows. README: "macos is not supported" | Docker (image `devkitpro/devkita64` pinned by digest); bash scripts in Docker; Windows via WSL | Make + devkitA64; CI on GitHub Actions with the `devkitpro/devkita64` image |
+| Output | `.nro` + `.pck` side by side, or **fused** (pck inside the .nro romfs) | `meu-jogo.nro` + `meu-jogo.vulkan` + `meu-jogo.pck` (option `embutir_pck`) | `.nro` + the APK's `.so` libs next to it |
+| GDExtension | No: `dlopen` is stubbed; GDScript only | No: `compat/dlfcn.h` returns null; GDScript only | Not applicable (uses the ready-made Android engine) |
+| Hardware test | Yes (Lite, OLED) | Yes, one game (doc `docs/testes.md`) | Yes (README) |
+| Fits this game | **Yes** | Alternative/plan B | No (different model, requires the APK) |
 
-Observação: o `calosguilherme` lista "sem rede", "sem teclado de software", "sem CSG/Theora/Jolt" e "no máximo dois controles". **Este jogo usa Jolt Physics** (`project.godot`: `3d/physics_engine="Jolt Physics"`); isso precisa ser conferido na base escolhida (ver seção 8).
+Note: `calosguilherme` lists "no network", "no software keyboard", "no CSG/Theora/Jolt" and "at most two controllers". **This game uses Jolt Physics** (`project.godot`: `3d/physics_engine="Jolt Physics"`); this must be checked in the chosen base (see section 8).
 
-## 3. Pré-requisitos (base bavvtm)
+## 3. Prerequisites (bavvtm base)
 
-Todos executam em **Linux**. Na máquina (macOS, Apple Silicon) isso significa um container ou VM.
+All of them run on **Linux**. On this machine (macOS, Apple Silicon) that means a container or VM.
 
-Lista de `setup.sh` do bavvtm (lida como dado, não executada):
+List from bavvtm's `setup.sh` (read as data, not executed):
 
-- Pacotes apt: `build-essential cmake ninja-build pkg-config flex bison curl zip git ca-certificates python3 python3-pip python3-pil python3-setuptools python3-wheel clang clang-format libclang-dev llvm-dev spirv-tools spirv-headers mingw-w64` e `libclc-<LLVM>-dev`, `libclc-<LLVM>`, `libllvmspirvlib-<LLVM>-dev`.
+- apt packages: `build-essential cmake ninja-build pkg-config flex bison curl zip git ca-certificates python3 python3-pip python3-pil python3-setuptools python3-wheel clang clang-format libclang-dev llvm-dev spirv-tools spirv-headers mingw-w64` and `libclc-<LLVM>-dev`, `libclc-<LLVM>`, `libllvmspirvlib-<LLVM>-dev`.
 - pip: `meson mako scons pillow`.
-- Rust **nightly** com target `aarch64-unknown-linux-gnu`, componente `rust-src`, `bindgen-cli` e `cbindgen` (para compilar o NVK).
+- Rust **nightly** with the `aarch64-unknown-linux-gnu` target, the `rust-src` component, `bindgen-cli` and `cbindgen` (to compile NVK).
 - devkitPro (`/opt/devkitpro`): `dkp-pacman -Syu switch-dev switch-pkg-config switch-zlib switch-libzstd switch-libexpat`.
-- `config` fixa: Godot `4.7.2-stable`, godot-cpp `10.0.0-stable`, mesa-switch commit `0ff52079ca9e9e837ed27eb95a8d239f439a1864` (`MESA_BUILD_TYPE=release`).
-- Exportador: `godot-cpp` + SCons; gera `libswitch_exporter.linux.template_release.x86_64.so` (e `.dll` com mingw).
+- Pinned `config`: Godot `4.7.2-stable`, godot-cpp `10.0.0-stable`, mesa-switch commit `0ff52079ca9e9e837ed27eb95a8d239f439a1864` (`MESA_BUILD_TYPE=release`).
+- Exporter: `godot-cpp` + SCons; produces `libswitch_exporter.linux.template_release.x86_64.so` (and a `.dll` with mingw).
 
-O `calosguilherme` empacota o mesmo ambiente num Dockerfile de duas linhas (`FROM devkitpro/devkita64@sha256:1fc388c3…` + `apt install scons`), com devkitA64 r29.2 (GCC 15.2), libnx 4.12.0, switch-mesa 20.1.0. Isso é a melhor referência para montar o container. A imagem `devkitpro/devkita64` tem manifesto **linux/arm64** (verificado com `docker manifest inspect`), então roda nativo na colima aarch64, sem emulação.
+`calosguilherme` packs the same environment into a two-line Dockerfile (`FROM devkitpro/devkita64@sha256:1fc388c3…` + `apt install scons`), with devkitA64 r29.2 (GCC 15.2), libnx 4.12.0, switch-mesa 20.1.0. That is the best reference for building the container. The `devkitpro/devkita64` image has a **linux/arm64** manifest (checked with `docker manifest inspect`), so it runs natively on aarch64 colima, without emulation.
 
 ### Docker?
-Sim, recomendado. A máquina tem Docker 29 via **colima** (aarch64, 4 CPUs, 6 GiB, disco 40 GiB, runtime docker, virtiofs). Não há `/opt/devkitpro` nem devkitPro para macOS instalado.
+Yes, recommended. The machine has Docker 29 via **colima** (aarch64, 4 CPUs, 6 GiB, 40 GiB disk, docker runtime, virtiofs). There is no `/opt/devkitpro` and no devkitPro for macOS installed.
 
-## 4. Tempo e espaço esperados (estimativas das fontes; não medidas aqui)
+## 4. Expected time and space (estimates from the sources; not measured here)
 
-| Etapa | Tempo (fontes) | Disco |
+| Step | Time (sources) | Disk |
 | --- | --- | --- |
-| Imagem devkita64 + scons | minutos de download | imagem Docker, alguns GB |
-| mesa-switch/NVK (release, Rust+LLVM+Meson) | 30 a 60 min (calosguilherme, máquina deles); nesta máquina com 4 CPUs pode ser mais | ~7 GB de imagem/artefatos |
-| Godot 4.7.2 para Switch (um backend) | ~9 min do zero (calosguilherme); `build.sh` do bavvtm faz `debug` e `release` (2 builds) | árvore do Godot + objetos |
-| Exportador (godot-cpp) | poucos minutos | pequeno |
-| Reimport do projeto no editor 4.7.2 (se reexportar o pck) | **desconhecido**: 11 363 recursos importados; texturas ETC2/ASTC | `.godot/imported` próximo de 1 GB |
-| Total de disco (calosguilherme): ~25 GB livres | | |
+| devkita64 image + scons | minutes of download | Docker image, a few GB |
+| mesa-switch/NVK (release, Rust+LLVM+Meson) | 30 to 60 min (calosguilherme, on their machine); on this machine with 4 CPUs it may be longer | ~7 GB of image/artifacts |
+| Godot 4.7.2 for Switch (one backend) | ~9 min from scratch (calosguilherme); bavvtm's `build.sh` does `debug` and `release` (2 builds) | Godot tree + objects |
+| Exporter (godot-cpp) | a few minutes | small |
+| Reimporting the project in the 4.7.2 editor (if the pck is re-exported) | **unknown**: 11 363 imported resources; ETC2/ASTC textures | `.godot/imported` close to 1 GB |
+| Total disk (calosguilherme): ~25 GB free | | |
 
-Espaço atual: internal (`/System/Volumes/Data`) com **39 GiB livres** (79% usado); volume `/Volumes/SSD` com ~800 GiB livres. A colima guarda a VM em `~/.colima` (disco interno, 40 GiB alocados). Espaço usado até agora por esta fase: `work/src` 450 MB, `work/recovered-scripts` 13 MB, `work/recovered` 1,2 GB, `/tmp/pba-scratch` ~170 MB.
+Current space: the internal data volume has **39 GiB free** (79% used); the external SSD has ~800 GiB free. Colima keeps the VM in the user's home folder (internal disk, 40 GiB allocated). Space used so far by this phase: `work/src` 450 MB, `work/recovered-scripts` 13 MB, `work/recovered` 1,2 GB, a scratch folder ~170 MB.
 
-Conclusão: 25 GB + a imagem de 7 GB cabem no interno, mas ficam apertados (39 GiB livres e a VM limitada a 40 GiB). Recomendo aumentar a VM (por exemplo 8 CPUs, 12 GiB RAM, 80 GiB, com disco no SSD) ou usar o `/Volumes/SSD` para o build. **Decisão do dono** (ver seção 9).
+Conclusion: 25 GB + the 7 GB image fit on the internal disk, but tightly (39 GiB free and the VM capped at 40 GiB). I recommend enlarging the VM (for example 8 CPUs, 12 GiB RAM, 80 GiB, with the disk on the SSD) or using the external SSD for the build. **Owner's decision** (see section 9).
 
-## 5. Como o `.pck` é carregado (SD) e como o exportador gera o `.nro`
+## 5. How the `.pck` is loaded (SD) and how the exporter produces the `.nro`
 
-Base bavvtm:
+bavvtm base:
 
-- `OS_Switch::get_app_data_dir()` (`platform-overlay/os_switch.cpp`): usa a pasta do executável (`argv[0]`); se vazia, `sdmc:/switch`. `user://`, cache e config ficam dentro dessa pasta (`data`, `config`, `cache`), logo `user://key_bindings.cfg` vai para `sdmc:/switch/<jogo>/data/...`.
-- Modo **separado**: `jogo.nro` + `jogo.pck` em `sdmc:/switch/jogo/`. O Godot procura `<nome do executável>.pck` ao lado do binário (comportamento padrão da engine; o repositório não tem código próprio para isso, **inferido**).
-- Modo **fused** (`binary_format/embed_pck`): o exportador monta `romfs/game.pck` e `applet_splash.rgba.z` dentro do `.nro` (`_prepare_romfs`). Um único arquivo, mas o `.nro` passa a ter ~470 MB e o hbmenu carrega tudo na RAM? **Não verificado**; preferir o modo separado para 470 MB.
-- `args.txt` na pasta do jogo (ou no romfs) passa argumentos extras à engine.
-- O exportador (`exporter/src/editor_export_platform_switch.cpp`, GDExtension só de editor): registra a plataforma "Nintendo Switch", opções `application/icon`, `application/app_title`, `binary_format/embed_pck`; empacota o pck com `PCKPacker` via `export_project_files`; gera `control.nacp` com `nacptool`; converte o ícone para JPG 256x256; chama `elf2nro <template> <saída.nro> --icon --nacp --romfsdir`. Requer `nacptool` e `elf2nro` (binários x86_64 para Linux/Windows em `addons/switch_exporter/bin/` ou os do devkitPro via `DEVKITPRO`).
-- Limitação para macOS: o `.gdextension` do exportador só lista `linux.*.x86_64` e `windows.*.x86_64`. No container arm64 isso exige entrada `linux.release.arm64` e uso do `elf2nro` do devkitPro arm64 (o `find_dkp_tool` aceita `DEVKITPRO`).
-- Limitações listadas no README: sem GDExtension, sem C#, primeiro boot com ~20 s de tela preta (cache de shaders no SD), **não abrir pelo Álbum** (modo applet com pouca RAM; abrir segurando R sobre um jogo). Esse último ponto é crítico para um pck de 470 MB.
+- `OS_Switch::get_app_data_dir()` (`platform-overlay/os_switch.cpp`): uses the executable's folder (`argv[0]`); if empty, `sdmc:/switch`. `user://`, cache and config live inside that folder (`data`, `config`, `cache`), so `user://key_bindings.cfg` goes to `sdmc:/switch/<jogo>/data/...`.
+- **Separate** mode: `jogo.nro` + `jogo.pck` in `sdmc:/switch/jogo/`. Godot looks for `<executable name>.pck` next to the binary (the engine's default behavior; the repository has no code of its own for this, **inferred**).
+- **Fused** mode (`binary_format/embed_pck`): the exporter assembles `romfs/game.pck` and `applet_splash.rgba.z` inside the `.nro` (`_prepare_romfs`). A single file, but the `.nro` becomes ~470 MB, and does hbmenu load all of it into RAM? **Not verified**; prefer separate mode for 470 MB.
+- `args.txt` in the game folder (or in the romfs) passes extra arguments to the engine.
+- The exporter (`exporter/src/editor_export_platform_switch.cpp`, editor-only GDExtension): registers the "Nintendo Switch" platform, options `application/icon`, `application/app_title`, `binary_format/embed_pck`; packs the pck with `PCKPacker` through `export_project_files`; generates `control.nacp` with `nacptool`; converts the icon to a 256x256 JPG; calls `elf2nro <template> <saída.nro> --icon --nacp --romfsdir`. Requires `nacptool` and `elf2nro` (x86_64 binaries for Linux/Windows in `addons/switch_exporter/bin/` or devkitPro's through `DEVKITPRO`).
+- macOS limitation: the exporter's `.gdextension` only lists `linux.*.x86_64` and `windows.*.x86_64`. In the arm64 container this requires a `linux.release.arm64` entry and using devkitPro's arm64 `elf2nro` (`find_dkp_tool` accepts `DEVKITPRO`).
+- Limitations listed in the README: no GDExtension, no C#, first boot with ~20 s of black screen (shader cache on the SD), **do not open from the Album** (applet mode with little RAM; open by holding R over a game). That last point is critical for a 470 MB pck.
 
-Caminhos de execução possíveis aqui:
+Possible execution paths here:
 
-- **A. Exportador no container**: editor Godot 4.7.2 linux-arm64 + addon compilado em arm64. Fiel ao fluxo do autor.
-- **B. pck no macOS + `.nro` no container**: o Godot 4.7.2 do macOS exporta o pck (`--export-pack`), e `elf2nro`/`nacptool` rodam no container com o template. Menos peças; o formato do pck é o mesmo.
-- **C. Patch do pck original**: não reexportar; alterar só os scripts via `gdre_tools --compile` + `--pck-patch` (ver seção 6). O mais rápido; depende de o bytecode ser aceito pela 4.7.2.
+- **A. Exporter in the container**: Godot 4.7.2 linux-arm64 editor + addon compiled for arm64. Faithful to the author's flow.
+- **B. pck on macOS + `.nro` in the container**: the macOS Godot 4.7.2 exports the pck (`--export-pack`), and `elf2nro`/`nacptool` run in the container with the template. Fewer pieces; the pck format is the same.
+- **C. Patch the original pck**: do not re-export; change only the scripts via `gdre_tools --compile` + `--pck-patch` (see section 6). The fastest; depends on the bytecode being accepted by 4.7.2.
 
-## 6. Recuperar e editar o conteúdo do pck (gdsdecomp)
+## 6. Recovering and editing the pck's content (gdsdecomp)
 
-Ferramenta: `GDRE_tools-v2.7.4-macos.zip` (release estável de 2026-10-11, 71 MB, sha256 `a148b9509c2826fcc238e81c21005bf3128bdcee1a87c3f79ad943a205aa2170`), de `GDRETools/gdsdecomp`, baixado para `/tmp/pba-scratch/gdre-dl` e extraído para `/tmp/pba-scratch/gdre-bin` (nada instalado globalmente; o app não tem assinatura verificada, atributo `com.apple.provenance`). Existe também a `v2.8.0-beta.2` (pré-lançamento); não usada.
+Tool: `GDRE_tools-v2.7.4-macos.zip` (stable release from 2026-10-11, 71 MB, sha256 `a148b9509c2826fcc238e81c21005bf3128bdcee1a87c3f79ad943a205aa2170`), from `GDRETools/gdsdecomp`, downloaded and extracted into a scratch folder (nothing installed globally; the app has no verified signature, attribute `com.apple.provenance`). There is also `v2.8.0-beta.2` (pre-release); not used.
 
-Execução (somente leitura sobre uma **cópia** do pck em `work/src/`; o app em `/Applications` não foi tocado):
+Execution (read-only on a **copy** of the pck in `work/src/`; the installed app was not touched):
 
 ```
 Godot RE Tools --headless --recover=work/src/PokemonBattleAdvanced.pck --output=work/recovered-scripts --scripts-only   # 3 s
 Godot RE Tools --headless --recover=work/src/PokemonBattleAdvanced.pck --output=work/recovered                         # 23 s
 ```
 
-Resultado (de `work/recovered/gdre_export.log`):
+Result (from `work/recovered/gdre_export.log`):
 
-| Item | Resultado |
+| Item | Result |
 | --- | --- |
-| Scripts GDScript | **553 de 553** descompilados para `.gd` legível; 0 falhas (`Decompiled scripts: 553`, `Scripts not decompiled: 0`). `controls.gd` tem 862 linhas legíveis. Formatação difere do original (linhas em branco e `: =` do descompilador) |
-| Recursos importados | 11 363; 11 360 convertidos; 3 falhas |
-| Falhas | 3 conversões falharam (`Failed conversions: 3`); o log detalha só uma: `res://assets/models/kenney/arcade/prize-wheel.glb` (`glTF: Cannot get node for animated track using path: prize-wheel/rotate-z`). As outras 2 não foram identificadas |
-| Bytecode | O GDRE detectou `Bytecode Revision: 4.5.0-stable (ebc36a7)`, a revisão mais nova que ele conhece; vale para os .gdc do 4.7.1. Serve de valor para `--bytecode` no caminho de patch |
-| Erros esperados | `Failed to find gdextension libraries` para `discord-rpc-gd` e `webrtc_native` (as bibliotecas nativas não estão no pck) |
-| "Lossy" | 559 (o log não diz quais; **não investigado**; ver risco das texturas) |
-| Cenas | 302 `.tscn` em `scenes/` (303 no total); recuperadas como texto |
-| Shaders | 48 `.gdshader` + 4 `.gdshaderinc` recuperados (ex.: `shaders/water.gdshader`) |
-| Texturas | 8 579 `.png` recuperados + 8 733 `.ctex` originais mantidos. PNGs vêm de texturas comprimidas em VRAM (ETC2/ASTC), então são **cópias com perda**, não os originais |
-| Áudio | 250 `.ogg` + 106 `.wav` |
-| Modelos | 1 369 `.glb` |
-| `project.godot` | recuperado, `config/features = 4.7, Mobile`, 21 autoloads, plugin `duckpanel` |
-| GDExtensions | `.gdextension` de `discord-rpc-gd` e `webrtc_native` recuperados (as bibliotecas nativas não estão no pck) |
-| Total | 45 117 arquivos, 1,2 GB (inclui 10 465 `.import` e 10 464 `.md5`) |
+| GDScript scripts | **553 of 553** decompiled to readable `.gd`; 0 failures (`Decompiled scripts: 553`, `Scripts not decompiled: 0`). `controls.gd` has 862 readable lines. Formatting differs from the original (blank lines and the decompiler's `: =`) |
+| Imported resources | 11 363; 11 360 converted; 3 failures |
+| Failures | 3 conversions failed (`Failed conversions: 3`); the log details only one: `res://assets/models/kenney/arcade/prize-wheel.glb` (`glTF: Cannot get node for animated track using path: prize-wheel/rotate-z`). The other 2 were not identified |
+| Bytecode | GDRE detected `Bytecode Revision: 4.5.0-stable (ebc36a7)`, the newest revision it knows; it applies to the 4.7.1 .gdc files. It is the value for `--bytecode` on the patch path |
+| Expected errors | `Failed to find gdextension libraries` for `discord-rpc-gd` and `webrtc_native` (the native libraries are not in the pck) |
+| "Lossy" | 559 (the log does not say which; **not investigated**; see the texture risk) |
+| Scenes | 302 `.tscn` in `scenes/` (303 in total); recovered as text |
+| Shaders | 48 `.gdshader` + 4 `.gdshaderinc` recovered (e.g.: `shaders/water.gdshader`) |
+| Textures | 8 579 `.png` recovered + 8 733 original `.ctex` kept. The PNGs come from VRAM-compressed textures (ETC2/ASTC), so they are **lossy copies**, not the originals |
+| Audio | 250 `.ogg` + 106 `.wav` |
+| Models | 1 369 `.glb` |
+| `project.godot` | recovered, `config/features = 4.7, Mobile`, 21 autoloads, plugin `duckpanel` |
+| GDExtensions | `.gdextension` of `discord-rpc-gd` and `webrtc_native` recovered (the native libraries are not in the pck) |
+| Total | 45 117 files, 1,2 GB (includes 10 465 `.import` and 10 464 `.md5`) |
 
-Avisos do log: "Duplicate IDs found in cache" (UIDs repetidos entre `assets/ui/cooking/...` e `assets/sprites/picnic/...`; o GDRE escolheu um); e "Scene Export in headless mode is limited" (recomenda repetir sem `--headless` se alguma cena falhar; nenhuma cena falhou neste log).
+Log warnings: "Duplicate IDs found in cache" (UIDs repeated between `assets/ui/cooking/...` and `assets/sprites/picnic/...`; GDRE picked one); and "Scene Export in headless mode is limited" (recommends repeating without `--headless` if any scene fails; no scene failed in this log).
 
-Não foi feito: abrir o projeto no editor 4.7.2 (`--import` carrega plugins de editor; só em sandbox, depois de remover `beckett`/`duckpanel`), reexportar, comparar byte a byte com o original, validar os 559 itens "lossy".
+Not done: opening the project in the 4.7.2 editor (`--import` loads editor plugins; only in a sandbox, after removing `beckett`/`duckpanel`), re-exporting, comparing byte for byte with the original, validating the 559 "lossy" items.
 
-Como editar (opções):
-1. **Reexportar** o projeto recuperado com o editor 4.7.2: caminho mais limpo, mas reimporta 11 k recursos e usa texturas PNG com perda, a menos que se mantenha a pasta `.godot/imported` do pck.
-2. **Patch** do pck: `--compile=<GD> --bytecode=4.5.0` (revisão detectada) e `--pck-patch=<pck>` mantêm texturas e cenas originais. Só scripts mudam. Ainda não testado: compilar um `.gd` e conferir se o motor 4.7.2 carrega o `.gdc`.
+How to edit (options):
+1. **Re-export** the recovered project with the 4.7.2 editor: the cleanest path, but it reimports 11 k resources and uses lossy PNG textures, unless the pck's `.godot/imported` folder is kept.
+2. **Patch** the pck: `--compile=<GD> --bytecode=4.5.0` (detected revision) and `--pck-patch=<pck>` keep the original textures and scenes. Only scripts change. Not tested yet: compiling a `.gd` and checking whether the 4.7.2 engine loads the `.gdc`.
 
-## 7. GDExtension e `dlopen` nas bases
+## 7. GDExtension and `dlopen` in the bases
 
-- bavvtm: `dlopen` stubado; README diz "only pure GDScript projects are supported". O exportador é GDExtension, mas só de editor (`editor_only = true`).
-- calosguilherme: `platform/switch/compat/dlfcn.h` devolve nulo; `docs/pendencias.md` item 5: "o Switch homebrew não carrega bibliotecas avulsas". Saída citada: compilar a extensão estaticamente num runtime próprio.
-- Consequência: `addons/discord-rpc-gd` e `addons/webrtc_native` não carregam. A engine registra erro no log ao ler o `.gdextension` sem entrada para a plataforma, mas segue. Mesmo assim removemos os dois (ver CHANGES.md).
+- bavvtm: `dlopen` stubbed; the README says "only pure GDScript projects are supported". The exporter is a GDExtension, but editor-only (`editor_only = true`).
+- calosguilherme: `platform/switch/compat/dlfcn.h` returns null; `docs/pendencias.md` item 5: "o Switch homebrew não carrega bibliotecas avulsas" (Switch homebrew does not load standalone libraries). The cited way out: compile the extension statically into a custom runtime.
+- Consequence: `addons/discord-rpc-gd` and `addons/webrtc_native` do not load. The engine logs an error when reading a `.gdextension` with no entry for the platform, but continues. Even so, we remove both (see CHANGES.md).
 
-## 8. Riscos e pontos em aberto
+## 8. Risks and open points
 
-1. **Texturas ETC2/ASTC no NVK/Maxwell**: o projeto importa só ETC2/ASTC (`textures/vram_compression/import_etc2_astc=true`). Se o NVK do Switch não anunciar essas features, as texturas falham. Mitigação: ligar `import_s3tc_bptc` e reimportar (aumenta o pck). Verificar em hardware.
-2. **Jolt Physics** (`3d/physics_engine="Jolt Physics"`): o `calosguilherme` desliga Jolt; o bavvtm não diz. Conferir `modules/jolt_physics` no build do bavvtm. Alternativa: Godot Physics.
-3. **RAM**: pck de 470 MB, texturas 307 MB de ctex, mundo 3D HD-2D. Não abrir pelo Álbum.
-4. **Primeiro boot** com tela preta por compilação de shaders (48 shaders customizados).
-5. **WebRTC**: `WebRTCPeerConnection` continua no core se o módulo `webrtc` estiver no build; sem `webrtc_native` a instância fica não configurada. Ver CHANGES.md (b).
-6. **Feature tags**: `OS.has_feature("mobile")` e `"pc"` no Switch **não verificados** (o `os_switch.cpp` do bavvtm não implementa `has_feature`). `controls.gd:571` e `settings.gd` dependem de `mobile` (toque x teclado, qualidade, física a 30 Hz).
-7. **Sem teste de bytecode** entre 4.7.1 e 4.7.2.
-8. **Fan game com material da Nintendo**: uso pessoal; não distribuir pck nem `.nro` contendo o jogo.
-9. Colima: 6 GiB RAM é pouco para compilar o NVK (LLVM/Rust).
+1. **ETC2/ASTC textures on NVK/Maxwell**: the project imports only ETC2/ASTC (`textures/vram_compression/import_etc2_astc=true`). If the Switch's NVK does not advertise those features, the textures fail. Mitigation: turn on `import_s3tc_bptc` and reimport (grows the pck). Verify on hardware.
+2. **Jolt Physics** (`3d/physics_engine="Jolt Physics"`): `calosguilherme` turns Jolt off; bavvtm does not say. Check `modules/jolt_physics` in the bavvtm build. Alternative: Godot Physics.
+3. **RAM**: 470 MB pck, 307 MB of ctex textures, HD-2D 3D world. Do not open from the Album.
+4. **First boot** with a black screen from shader compilation (48 custom shaders).
+5. **WebRTC**: `WebRTCPeerConnection` stays in the core if the `webrtc` module is in the build; without `webrtc_native` the instance stays unconfigured. See CHANGES.md (b).
+6. **Feature tags**: `OS.has_feature("mobile")` and `"pc"` on the Switch **not verified** (bavvtm's `os_switch.cpp` does not implement `has_feature`). `controls.gd:571` and `settings.gd` depend on `mobile` (touch vs keyboard, quality, physics at 30 Hz).
+7. **No bytecode test** between 4.7.1 and 4.7.2.
+8. **Fan game with Nintendo material**: personal use; do not distribute a pck or `.nro` containing the game.
+9. Colima: 6 GiB of RAM is little for compiling NVK (LLVM/Rust).
 
-## 9. O que existe na máquina e o que falta
+## 9. What exists on the machine and what is missing
 
-Verificado:
+Verified:
 
-| Item | Estado |
+| Item | State |
 | --- | --- |
-| `/opt/devkitpro` | **ausente** |
-| devkitPro para macOS | ausente (o instalador `.pkg` precisa de `sudo`; não usar) |
-| Docker | presente: `/opt/homebrew/bin/docker`, Docker 29.x via colima, aarch64, 4 CPUs, 6 GiB, 40 GiB; imagem local só `openproject/openproject` |
-| Godot | `/opt/homebrew/bin/godot` = 4.7.2.stable.official.ed1daf0bf (+ `/Applications/Godot.app`) |
-| Python | `/opt/homebrew/bin/python3` 3.15.2; `pip3` presente |
-| scons, cmake, ninja, meson | **ausentes** no macOS (não necessários se tudo rodar no container) |
-| rustc/cargo | **ausentes** no macOS (necessários só dentro do container) |
-| zstd, git | presentes |
-| sudo | não usado |
+| `/opt/devkitpro` | **absent** |
+| devkitPro for macOS | absent (the `.pkg` installer needs `sudo`; do not use) |
+| Docker | present: Homebrew `docker`, Docker 29.x via colima, aarch64, 4 CPUs, 6 GiB, 40 GiB; the only local image is `openproject/openproject` |
+| Godot | Homebrew `godot` = 4.7.2.stable.official.ed1daf0bf (+ the Godot app) |
+| Python | Homebrew `python3` 3.15.2; `pip3` present |
+| scons, cmake, ninja, meson | **absent** on macOS (not needed if everything runs in the container) |
+| rustc/cargo | **absent** on macOS (needed only inside the container) |
+| zstd, git | present |
+| sudo | not used |
 
-Instalado nesta fase (fora do projeto, por que): apenas o `GDRE_tools-v2.7.4-macos.zip` em `/tmp/pba-scratch/gdre-bin`, para recuperar o pck. Nada global. `/tmp` é volátil; o binário baixa de novo do release.
+Installed in this phase (outside the project, and why): only `GDRE_tools-v2.7.4-macos.zip` in a scratch folder, to recover the pck. Nothing global. The scratch folder is volatile; the binary downloads again from the release.
 
-Falta para o build: imagem `devkitpro/devkita64` (arm64) + pacotes apt/pip/Rust/`dkp-pacman` dentro do container, clones do Godot 4.7.2, godot-cpp 10.0.0, mesa-switch (commit fixo). Nenhum desses downloads foi feito: o total (imagem + Rust nightly + clones + paths do mesa) pode passar de 2 GB, o limite que você fixou para parar. **Parei antes do build.**
+Missing for the build: the `devkitpro/devkita64` image (arm64) + apt/pip/Rust/`dkp-pacman` packages inside the container, clones of Godot 4.7.2, godot-cpp 10.0.0, mesa-switch (pinned commit). None of these downloads were done: the total (image + Rust nightly + clones + mesa paths) may exceed 2 GB, the limit you set for stopping. **I stopped before the build.**
 
-### Decisões para o dono
+### Decisions for the owner
 
-1. Autorizar o download (provavelmente >2 GB: imagem devkita64, Rust nightly, clones) e o build dentro do Docker/colima?
-2. Aumentar a VM colima (CPU/RAM/disco) ou mover o disco da VM para o `/Volumes/SSD`? Isso altera a configuração global da colima.
-3. Caminho de edição: reexportar (seção 6.1) ou patch do pck (6.2)? Recomendo testar o patch primeiro; reexportar se o bytecode 4.7.1 não rodar na 4.7.2.
-4. Aceitar `bavvtm` (MIT, Vulkan Mobile, sem fallback OpenGL) ou preferir `calosguilherme` (fallback OpenGL automático, licença indefinida, Jolt desligado)?
+1. Authorize the download (probably >2 GB: devkita64 image, Rust nightly, clones) and the build inside Docker/colima?
+2. Enlarge the colima VM (CPU/RAM/disk) or move the VM disk to the external SSD? This changes colima's global configuration.
+3. Editing path: re-export (section 6.1) or patch the pck (6.2)? I recommend testing the patch first; re-export if the 4.7.1 bytecode does not run on 4.7.2.
+4. Accept `bavvtm` (MIT, Vulkan Mobile, no OpenGL fallback) or prefer `calosguilherme` (automatic OpenGL fallback, undefined license, Jolt turned off)?
 
-## 10. Próximos passos (após aprovação)
+## 10. Next steps (after approval)
 
-1. Montar o container (Dockerfile a partir da referência do `calosguilherme` + pacotes do `setup.sh`), compilar mesa-switch e os templates `debug`/`release`.
-2. Aplicar as mudanças de `docs/CHANGES.md` no projeto recuperado (cópia nova, longe de `work/src`).
-3. Abrir o projeto recuperado em sandbox com o editor 4.7.2 (sem os plugins de dev), conferir erros de parse.
-4. Gerar `.nro` + `.pck`, testar no hardware (segurando R), coletar o log em `sdmc:/switch/<jogo>/`.
+1. Build the container (Dockerfile based on the `calosguilherme` reference + the `setup.sh` packages), compile mesa-switch and the `debug`/`release` templates.
+2. Apply the changes from `docs/CHANGES.md` to the recovered project (a fresh copy, away from `work/src`).
+3. Open the recovered project in a sandbox with the 4.7.2 editor (without the dev plugins), check for parse errors.
+4. Generate `.nro` + `.pck`, test on hardware (holding R), collect the log in `sdmc:/switch/<jogo>/`.
