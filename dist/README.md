@@ -120,6 +120,42 @@ O que mudou (detalhes em `docs/CHANGES.md`, seção v2):
 
 Verificado no Mac (sem o console): nos pacotes, todas as 8 764 texturas têm arquivo `.ctex` presente (a v1 tinha 8 520); numa varredura que carrega 19 984 recursos do `.pck`, a v2 tem 4 falhas (scripts de laboratório que já falhavam na v1) contra 590 da v1. Só o console confirma: que a textura aparece, quais variantes o NVK aceita, quanto tempo o boot leva e se o crash sumiu.
 
+## Versões mobile mais recentes (v15, v15b, v16, v17, v17b, v18, v18b, v19, v20)
+
+Só o `.pck` muda a partir da v9. O `.nro` de todas elas é o de `dist/v9-mobile/PokemonBattleAdvanced/`. Instale o `.pck` escolhido junto com esse `.nro`, na mesma pasta e com o mesmo nome-base. **Nenhuma destas versões foi medida no console depois do build**, exceto a v15 e a v16.
+
+| Versão | Pasta do `.pck` | Tamanho | sha256 |
+| --- | --- | --- | --- |
+| v15 | `v15-mobile/PokemonBattleAdvanced/` | 594 645 856 B | `3b12d6dab954c43534a6bea1215058239992a63cdeaa3c0f38370e3afd5f8a8a` |
+| v15b | `v15b-mobile/PokemonBattleAdvanced/` | 594 676 924 B | `e8651fdb8af57a39cd9ff1ac5eb00850edb43a066c3de1b42dbfe9880076b8dc` |
+| v16 | `v16-mobile/PokemonBattleAdvanced/` | 594 685 244 B | `40e70bd8852e75a1f83c4cb4e86430daa6f9d28d248c11ee0a44195fb2904681` |
+| v17 | `v17-mobile/PokemonBattleAdvanced/` | 594 690 220 B | `b8952f2c2487718cb825da69e16da30bb2f8d0309da47a878fea489231e21a64` |
+| v17b | `v17b-mobile/PokemonBattleAdvanced/` | 594 690 460 B | `ddab27661a5ffda999ff6920d96ad82595549b75583b971a10c678cd30a46856` |
+| v18 | `v18-mobile/PokemonBattleAdvanced/` | 594 694 668 B | `6206c14f5212087ac99699f3bf106dbcbc338bca518ca1be01a924eaf0da96c9` |
+| v18b | `v18b-mobile/PokemonBattleAdvanced/` | 594 700 556 B | `f30d175243970705d9a1a18d657f8997b8cddf4b1fce1af17cc59d138e9c30f1` |
+| v19 (jogo 0.9.0) | `v19-mobile/PokemonBattleAdvanced/` | 766 185 536 B | `ff69409ccc05cc8ceb818f47385bf947f4f7132d82162350ec60ff1d9e28a350` |
+| v20 (jogo 0.9.0) | `v20-mobile/PokemonBattleAdvanced/` | 766 190 648 B | `113947c9c44580b8282feeda09ea2d534e4c6777d7cc3083f28fff6bb19790b9` |
+
+- v15b: o caminho de terra e o SDF de água voltam a carregar (máscaras exportadas cruas). Detalhes em `docs/OPT-V15B.md`.
+- v16: cortes de custo de script no fade de prédios, nos botões de golpe, no foco do jogador e no companheiro. Cada corte pode ser desligado por `--no-cut=<chave>` (em `args.txt`) ou pelo arquivo `data/no_<chave>`. Detalhes em `docs/OPT-V16.md`.
+- v17: a entrada em interiores não carrega mais cada modelo de móvel duas vezes na thread principal, os modelos do cômodo vêm por thread atrás da tela de carregamento e a descarga da cena grava o tempo em duas partes (`[DBG7] unload_split`). Desligar como na v16 (`--no-cut=<chave>` ou `data/no_<chave>`). Detalhes em `docs/OPT-V17.md`. **Trava ao entrar no Centro de Viridian no console; use a v17b.**
+- v17b: corrige o `cut_room_preload` da v17, que no template de release do console gerava `SCRIPT ERROR` ao preparar o cômodo e pausava o jogo. Desligar como na v17. Detalhes em `docs/OPT-V17B.md`.
+- v18: ao entrar num interior, o overworld fica guardado, pausado e oculto, e volta inteiro ao sair, sem reconstruir o mapa. Usa mais memória dentro do interior (estimativa de cerca de 490 MB de estática no Switch). Desligar com `--no-cut=cut_keep_overworld` (em `args.txt`) ou com o arquivo `data/no_cut_keep_overworld`. Detalhes em `docs/OPT-V18.md`.
+- v18b: guarda os materiais dos últimos 4 interiores visitados, para que a saída de um interior não espere compilações de shader pendentes (o quadro de 14,8 s na primeira saída do Centro de Viridian) e a volta não recompile. Custa cerca de 2 MB de memória estática no Mac. Desligar com `--no-cut=cut_keep_room_mats` (em `args.txt`) ou com o arquivo `data/no_cut_keep_room_mats`. Para diagnóstico, `--cut=dbg8_free` ou o arquivo `data/dbg8_free` liga a descarga instrumentada (mais lenta). Detalhes em `docs/OPT-V18B.md`.
+- v19: o mesmo port e os mesmos cortes da v18b sobre o jogo 0.9.0 (áreas novas, como a Caverna de Cerulean e Seafoam). O `.pck` tem 766 MB. Funciona com o `.nro` da v9 e com o de `debug-nro3` (mesmo motor 4.7.2). Um save da 0.6.2 continua na 0.9.0 (testado no Mac). No Switch, IMPORT / EXPORT no menu do título só mostra um aviso. Desligar cortes como na v18b. Detalhes em `docs/OPT-V19.md`.
+- v20: a v19 com três cortes novos no mapa (`cut_cm_once0`, `cut_log_lazy`, `cut_wild_mark_tex`) e o log `[DBG9]` (quadros longos, resumo a cada 30 s, zoo de shaders e cache). A primeira partida depois de trocar a 0.6.2 pela 0.9.0 recompila shaders (quadros de cerca de 10 s na tela de carregamento); as seguintes não. Cada corte desliga com `--no-cut=<chave>` (em `args.txt`) ou com o arquivo `data/no_<chave>`; `--no-cut=dbg9` desliga o log. Detalhes em `docs/OPT-V20.md`.
+
+## `.nro` de release (recomendado para jogar)
+
+`dist/release-nro/` traz o template de release (`-O3`) com a linha `[SWCLK]`; `dist/debug-nro4/` é o debug equivalente, para medir com o profiler. Os dois rodam qualquer `.pck` da v9 em diante. Instale o `.nro` de release com o `.pck` v20 na mesma pasta e com o mesmo nome-base:
+
+```
+sdmc:/switch/PokemonBattleAdvanced/PokemonBattleAdvanced.nro   (dist/release-nro/)
+sdmc:/switch/PokemonBattleAdvanced/PokemonBattleAdvanced.pck   (dist/v20-mobile/PokemonBattleAdvanced/)
+```
+
+No console, jogo 0.9.0: mapa cerca de 21 fps no release contra cerca de 13 fps no debug, e boot de 30,8 s contra 37,8 s na segunda partida. Detalhes em `docs/RELEASE-NRO.md`.
+
 ## Se algo falhar
 
 - Tela de erro do console: relatório em `sdmc:/atmosphere/crash_reports/`.

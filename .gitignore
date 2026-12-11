@@ -1,9 +1,29 @@
-# Conteúdo do jogo e binários: uso pessoal, nunca versionar nem distribuir
+# Game content and binaries: personal use only, never version or distribute
 work/
 build/
+recovered*/
 *.pck
 *.nro
+*.nsp
+*.nca
+*.xci
 *.elf
+dist/**/*.pck
+dist/**/*.nro
+
+# Saves, logs and console data
+saves/
+*.sav
+*.save
+*.log
+logs.txt
+perf-*.csv
+*.keys
+
+# Local editor and tool config, never versioned
+CLAUDE.md
+.claude/
+
 .DS_Store
 __pycache__/
 *.bak*

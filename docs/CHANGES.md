@@ -234,3 +234,128 @@ Base v12. `tools/apply_v13.py`, `tools/rebuild_v13_tree.sh`, `tools/build_v13_pc
 - Sem corte padrão novo para GPU, prewarm e os quadros lentos de 240–300 s (streaming de zona + batalha); ver "Não feito" em `docs/OPT-V13.md`.
 - `DbgV6.VERSION` = v13; `_log_cuts` lista as chaves novas.
 - Nada disso foi medido no console. No Mac: parse headless limpo, `.pck` exportado sem erro e `physics_ms` dentro do ruído (sem direção mensurável).
+
+## v14 (loading sem redesenho, música do boot, companheiros de NPC)
+
+Base v13. `tools/apply_v14.py`, `tools/rebuild_v14_tree.sh`, `tools/build_v14_pck.sh`; diagnóstico, linhas e riscos em `docs/OPT-V14.md`. Só o `.pck` muda (`dist/v14-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, sha256 `ed4fd1f0878e60f3b2ee3ccccc5eaf13ac9b4adbac2f7f609747b732cd31f8c8`); o `.nro` é o da v9.
+
+- `cut_loading_n2d`: a bola do `PkLoading` vira `Node2D`. Girar um `Control` chama `queue_redraw()`, então o cache da v12 redesenhava a bola todo quadro; girar um `Node2D` só troca a transformada. Desenho igual.
+- `cut_music_async` passa a opt-in (`data/cut_music_async`). Na v13 a espera da música ficava atrás das cargas de cena em thread e o boot levou ~44 s a mais; sem o arquivo volta a carga síncrona da v12.
+- `cut_npc_buddy_lod`: companheiros de NPC em `FOLLOW` (fora de batalha, conversa e cutscene) entram nos tiers de distância; perto do jogador continuam com taxa cheia.
+- `dbg_v6.tload` não muda: com `cut_dbg_tload_lite` o tempo restante é a leitura do arquivo (`ResourceLoader.load`), contado como self porque o profiler grava sem chamadas nativas.
+- Troca de zona: nada aplicado; falta a etapa culpada dentro de `world_builder.build` (ver OPT-V14).
+- `tools/compare_rounds.py` compara duas rodadas do profiler; `docs/ROTA-MEDICAO.md` define a rota fixa no console.
+- `DbgV6.VERSION` = v14; `_log_cuts` lista as chaves novas.
+- Nada disso foi medido no console. No Mac: parse e boot sem erro, bola do loading 292 → 1 redesenho em 300 quadros, companheiro a 30 m 600 → 50 simulações em 600 ticks; `physics_ms` dentro do ruído.
+
+## v15 (cortes por argumento, loading e PartyOrbs por mudança, custo na cidade, rim da zona)
+
+Base v14. `tools/apply_v15.py`, `tools/rebuild_v15_tree.sh`, `tools/build_v15_pck.sh`; diagnóstico, linhas e riscos em `docs/OPT-V15.md`. Só o `.pck` muda (`dist/v15-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, 594 645 856 bytes, sha256 `3b12d6dab954c43534a6bea1215058239992a63cdeaa3c0f38370e3afd5f8a8a`); o `.nro` é o da v9.
+
+- Cortes por argumento: `--cut=<chave>[,<chave>]` liga, `--no-cut=<chave>` desliga, `--no-cut=all` desliga todos. O argumento vence os arquivos de `data/`. Pelo nxlink: `env EXTRA_ARGS='-- --cut=cut_res540' tools-nxlink/run-debug.sh`. O log `[DBG6] cut_src` mostra a origem de cada valor (`arg`, `arg:all`, `arquivo`).
+- `cut_loading_stage`: `transitions._change_scene` chama `PkLoading.stage()` a cada quadro durante a carga em thread, e `stage()` sempre redesenhava. Agora só redesenha quando o percentual ou a largura da barra em px muda.
+- `cut_party_orbs_dirty`: `PartyOrbs._process` chamava `queue_redraw()` todo quadro. Agora compara uma assinatura do que `_draw` lê e redesenha todo quadro só durante animações.
+- `cut_grass_grid2`: a grade de selvagens e NPCs do capim é refeita a cada 2 quadros; jogador e companheiros continuam testados no quadro.
+- `cut_focus_prefilter`: `player._update_npc_focus` descarta NPC a ≥ 3,5 m e selvagem a ≥ 4,5 m antes das chamadas de método; resultado igual.
+- `cut_nameplate_lv`: `breeder_level()` lido uma vez por quadro para todas as placas.
+- `cut_rim_normal_cache`: `round_rim.build` reaproveita a normal de cada vértice dentro da construção (no pior quadro de troca de zona da v14, o rim custou 1,7 s dos ~7,5 s). Malha idêntica.
+- Não feito: fatiar `_add_zone` (3,8 s de instanciação nativa) e `world_builder.build`; fica para quando houver medição por etapa no console.
+- `DbgV6.VERSION` = v15; `_log_cuts` lista as chaves novas.
+- Nada disso foi medido no console. No Mac (direção apenas): `.pck` exportado roda headless com argumentos sem `SCRIPT ERROR`; loading parado 284 → 1 redesenho em 300 quadros; PartyOrbs 600 → 2 em 600 quadros; capim 161–174 → 115–118 µs por quadro; foco 105–139 → 48–51 µs por chamada; `round_rim.build` 76–79 → 29–31 ms.
+
+## v15b (caminho de terra e SDF de água: máscaras exportadas cruas)
+
+Base v15. `tools/apply_v15b.py`, `tools/rebuild_v15b_tree.sh`, `tools/build_v15b_pck.sh`; causa, evidência e limites em `docs/OPT-V15B.md`. Só o `.pck` muda (`dist/v15b-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, 594 676 924 bytes, sha256 `e8651fdb8af57a39cd9ff1ac5eb00850edb43a066c3de1b42dbfe9880076b8dc`); o `.nro` é o da v9.
+
+- Causa: `PathMask.decode` lê `data/masks/*.png` com `FileAccess.get_file_as_bytes`. No projeto recuperado as 36 máscaras tinham `importer="texture"`, então o export levava só o `.ctex` e o PNG cru faltava no `.pck`. O caminho de terra não era criado (`missing path mask`) e o SDF de água de `route_2`/`viridian_city` também não carregava. Isso acontece desde o primeiro build do port. O `.pck` original traz os 36 PNGs crus.
+- Correção: as 36 `.import` passam a `importer="keep"` ("Keep File (exported as is)"). O `.pck` traz as máscaras idênticas byte a byte às do original. Nenhum script de jogo muda, e não há chave `--no-cut=`, porque a mudança é de conteúdo do pacote.
+- `DbgV6.VERSION` = v15b.
+- Mac: os avisos `missing path mask` na overworld passaram de 3 para 0 (o original também dá 0); decode de 36/36; captura de quadro em Pallet Town com o caminho igual ao do original. Nada foi verificado no console, e o custo do overlay de caminho que voltou não foi medido.
+
+## v16 (fade de prédios, botões de golpe por mudança, foco, companheiro em thread, log da descarga)
+
+Base v15b. `tools/apply_v16.py`, `tools/rebuild_v16_tree.sh`, `tools/build_v16_pck.sh`; diagnóstico, linhas, riscos e como desligar em `docs/OPT-V16.md`. Só o `.pck` muda (`dist/v16-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, 594 685 244 bytes, sha256 `40e70bd8852e75a1f83c4cb4e86430daa6f9d28d248c11ee0a44195fb2904681`); o `.nro` é o da v9.
+
+- `cut_fade_lite`: `camera_rig._fade_buildings` calcula eixos, viewport, fov e estado de batalha uma vez por chamada, sem alocar por nó. Mesmo resultado de `_fade_target` (0 divergências no Mac).
+- `cut_move_btn_dirty`: os botões de golpe do HUD de batalha só redesenham quando a assinatura do que `_draw` lê muda, com animação em curso, ou a cada 30 quadros.
+- `cut_focus_lite`: `player._update_npc_focus` lê posição e direção uma vez por chamada.
+- `cut_companion_preload`: o script do companheiro sem cache é carregado por thread (`AsyncAssets`) antes do spawn.
+- `cut_unload_reap` (opt-in, desligado): libera a cena antiga em lotes de 6 ms por quadro com a tela preta. O log `[DBG6] unload_free` (sempre ligado) mede a descarga da overworld para investigar a travada de 13,7 s depois da derrota.
+- Desligar: `--no-cut=<chave>` ou `data/no_<chave>`; ligar o opt-in: `--cut=cut_unload_reap`.
+- `DbgV6.VERSION` = v16.
+- Mac: `_fade_buildings` cerca de −37 % a −40 %; redesenhos de MoveButton 960 → 64 em 240 quadros, sem diferença visual acima do ruído; `.pck` headless sem `SCRIPT ERROR` e sem `missing path mask`; caminho de terra visível. Nada foi medido no console.
+
+## v17 (entrada em interiores sem carga dupla de modelos, modelos do cômodo por thread, descarga medida em duas partes)
+
+Base v16. `tools/apply_v17.py`, `tools/rebuild_v17_tree.sh`, `tools/build_v17_pck.sh`; diagnóstico, linhas, riscos e como desligar em `docs/OPT-V17.md`. Só o `.pck` muda (`dist/v17-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, 594 690 220 bytes, sha256 `b8952f2c2487718cb825da69e16da30bb2f8d0309da47a878fea489231e21a64`); o `.nro` é o da v9.
+
+- `cut_room_props`: `prop_model._footprint_offset` não carrega mais o `.glb` duas vezes nem instancia uma sonda; a caixa sai das transformações das malhas guardadas por caminho. Resultado idêntico bit a bit (208 cenas no Mac).
+- `cut_room_preload`: os `.glb` dos `prop_model` do cômodo são carregados por thread na preparação (tela de carregamento) e entregues ao cache de `Props`.
+- `cut_unload_split`: a cena antiga sai da árvore e é liberada em dois passos medidos (`[DBG7] unload_split`), para localizar no console as 8,5 s da descarga.
+- `cut_dirt_cache`: `PathMask.dirt_paths` guardado por zona e reaproveitado quando as entradas são iguais.
+- `cut_early_load` (opt-in, desligado): pede a carga da próxima cena antes de liberar a antiga. No Mac deixa a liberação mais lenta.
+- Logs sempre ligados: `[DBG7] go_to` (tempo e contadores de compilação de pipeline por etapa), `[DBG7] ensure_room`, `[DBG7] room_preload`.
+- Desligar: `--no-cut=<chave>` ou `data/no_<chave>`; ligar o opt-in: `--cut=cut_early_load`.
+- `DbgV6.VERSION` = v17.
+- Mac, entrada no Centro de Viridian com janela e cache de pipeline frio: total 1 165–1 219 → 1 100–1 110 ms, pior quadro 196–244 → 98–133 ms, `ensure_room` 180–206 → 79–92 ms, pipelines de mesh 12 → 6. Volta ao mapa 2 063–2 210 → 1 936–2 016 ms. Nada foi medido no console.
+
+## v17b (correção do `cut_room_preload`: travamento ao entrar no Centro de Viridian)
+
+Base v17. `tools/apply_v17b.py`, `tools/rebuild_v17b_tree.sh`, `tools/build_v17b_pck.sh`; causa, teste e a análise da descarga em `docs/OPT-V17B.md`. Só o `.pck` muda (`dist/v17b-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, 594 690 460 bytes, sha256 `ddab27661a5ffda999ff6920d96ad82595549b75583b971a10c678cd30a46856`); o `.nro` é o da v9.
+
+- Causa: a v17 lia o padrão de `base` e `model` com `Script.get_property_default_value`, que só devolve valor em binário com editor. No template de release (Switch), o padrão chegava como `null` e `String(null)` gerava `SCRIPT ERROR` em `_v17_preload_props`, e o depurador remoto pausava o jogo.
+- Correção: os padrões vêm de uma instância do script, criada uma vez por chamada e liberada em seguida, e as conversões usam `str()`.
+- `DbgV6.VERSION` = v17b.
+- Mac, binário de release 4.7.1, entrada no Centro de Viridian pelo mesmo caminho do console: `room_preload modelos` 2 → 5, sem `SCRIPT ERROR`. Na varredura das 208 cenas de interior com `prop_model`, as cenas com modelo faltando no preload caem de 93 para 0. Nada foi medido no console.
+
+## v18 (overworld mantido vivo e oculto dentro de interiores)
+
+Base v17b. `tools/apply_v18.py`, `tools/rebuild_v18_tree.sh`, `tools/build_v18_pck.sh`; desenho, medidas e casos em `docs/OPT-V18.md`. Só o `.pck` muda (`dist/v18-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, 594 694 668 bytes, sha256 `6206c14f5212087ac99699f3bf106dbcbc338bca518ca1be01a924eaf0da96c9`); o `.nro` é o da v9.
+
+- `cut_keep_overworld` (ligado por padrão no Switch): ao entrar num interior, o overworld sai da árvore pausado e oculto, sem ser liberado, e volta inteiro ao sair para a overworld. Desligar com `--no-cut=cut_keep_overworld` ou `data/no_cut_keep_overworld`.
+- O overworld guardado é liberado ao ir para outra cena que não seja interior, em `go_to_at` para a overworld e quando as flags do jogo mudaram no interior.
+- Ajustes para a saída da árvore: sinais dos autoloads desconectados e reconectados, coberturas de gramado e pet preso preservados, `Props.faders_near` só com nós na árvore.
+- `DbgV6.VERSION` = v18; linhas `[DBG8] keep_overworld`.
+- Mac, binário de release: saída do Centro de Viridian 1 804–3 593 → 1 201–1 217 ms e entrada 1 187–1 284 → 743–759 ms nas voltas aquecidas. Memória no Centro (editor): estática 288,8 → 470,6 MB. Nada foi medido no console.
+
+## v18b (quadro de 14,8 s na primeira saída de um interior)
+
+Base v18. `tools/apply_v18b.py`, `tools/rebuild_v18b_tree.sh`, `tools/build_v18b_pck.sh`; causa, medidas e o que falta verificar em `docs/OPT-V18B.md`. Só o `.pck` muda (`dist/v18b-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, 594 700 556 bytes, sha256 `f30d175243970705d9a1a18d657f8997b8cddf4b1fce1af17cc59d138e9c30f1`); o `.nro` é o da v9.
+
+- Causa provável: na saída do interior, os shaders usados só por ele morrem no `free()`. No Godot, liberar um shader espera as compilações de pipeline dele que ainda estão na fila (`PipelineHashMapRD::clear_pipelines`). No console, a 1ª visita ao Centro de Viridian teve 10 compilações pedidas depois da cena aparecer, e a 1ª saída levou `free_ms=13540.7`; a 2ª, `67.2`. A espera em si não foi medida no console.
+- `cut_keep_room_mats` (ligado por padrão no Switch): antes de liberar um interior, guarda os materiais dele (superfícies, overrides, partículas, `CanvasItem.material` e `next_pass`), no máximo 4 interiores. Os shaders não morrem, a saída não espera compilação e a volta não recompila. Desligar com `--no-cut=cut_keep_room_mats` ou `data/no_cut_keep_room_mats`.
+- Logs: `[DBG8] free_pipelines desde_chegada` em toda descarga de interior; `dbg8_free` (opt-in, `--cut=dbg8_free` ou `data/dbg8_free`) liga a descarga instrumentada, com recursos mortos por tipo e partes lentas.
+- `DbgV6.VERSION` = v18b.
+- Mac, binário de release com os cortes do Switch: a 2ª visita ao Centro passa de `surface+2 draw+1 spec+2` para 0 compilações, e a casa de Pallet de `surface+2 draw+1 spec+1` em toda visita para 0 a partir da 2ª. Voltas, interior para interior, derrota e salvar/continuar sem `SCRIPT ERROR`. Memória extra (editor): cerca de 1 a 2,4 MB de estática, vídeo sem aumento. Nada foi medido no console.
+
+## v19 (port e otimizações levados para o jogo 0.9.0)
+
+Base: `.pck` do jogo 0.9.0 recuperado com o GDRE v2.7.4, mais a cadeia v1..v18b. `tools/rebuild_v19_tree.sh`, `tools/build_v19_pck.sh`, `tools/apply_v19_base.py`, `tools/adapt_v19.py`, `tools/apply_<passo>_v19.py` e `tools/apply_v19.py`. Comparação 0.6.2/0.9.0, tabela de patches, medidas e o que falta verificar em `docs/OPT-V19.md`. Só o `.pck` muda (`dist/v19-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, 766 185 536 bytes, sha256 `ff69409ccc05cc8ceb818f47385bf947f4f7132d82162350ec60ff1d9e28a350`). O `.nro` é o da v9; o de `dist/debug-nro3` também lê esse formato (motor 4.7.2).
+
+- Cadeia: 18 passos aplicados sem mudança, 5 adaptados (v61: 18 cargas envolvidas em vez de 17; v9 e v12: números `_p8_*` renumerados; v15b: `.import` `keep` criado para as 35 máscaras que a 0.9.0 traz sem `.import`; v16: `_fl_target` segue o novo `_fade_target`), 0 descartados. Cortes, padrões, controles, glifos e stubs iguais aos da v18b.
+- `save_transfer_flow` (IMPORT / EXPORT, novo na 0.9.0): no Switch mostra uma mensagem e volta ao menu, porque depende de diálogo nativo de arquivos e da pasta Downloads.
+- `DbgV6.VERSION` = v19.
+- Mac, binário de release 4.7.1 da 0.9.0 com os cortes do Switch: voltas ao Centro de Viridian e à casa de Pallet, derrota, salvar/continuar, três áreas novas, batalha selvagem e o save da rota 0.6.2a continuado, sem `SCRIPT ERROR`. Tempos dentro de cerca de 10 % da v18b. Nada foi medido no console.
+
+## v20 (FPS do mapa e quadros longos da abertura no jogo 0.9.0)
+
+Base: árvore v19 mais `tools/apply_v20.py`. `tools/rebuild_v20_tree.sh` e `tools/build_v20_pck.sh`. Diagnóstico da rodada v19 no console, medidas e o que falta verificar em `docs/OPT-V20.md`. Só o `.pck` muda (`dist/v20-mobile/PokemonBattleAdvanced/PokemonBattleAdvanced.pck`, 766 190 648 bytes, sha256 `113947c9c44580b8282feeda09ea2d534e4c6777d7cc3083f28fff6bb19790b9`). O `.nro` é o da v9.
+
+- Os dois quadros de cerca de 10 s da primeira partida da v19 são compilação de shader no zoo do prewarm (`rock_top`, novo, e `prop_stylize`, alterado), com o cache de shaders ainda da 0.6.2. A segunda partida deve voltar ao tempo de antes; a v20 não muda shaders.
+- O custo por criatura é o mesmo da v18. A média maior da v19 vem de mais tempo no mapa na rodada.
+- `gdscript/always_track_call_stacks=true` da 0.9.0 está gravado com a chave errada e o motor lê `false`. Nada a mudar.
+- `cut_cm_once0`: o segundo tick de física do mesmo quadro de render também pula as criaturas de tier 0.
+- `cut_log_lazy`: as linhas de entrada de controle vão para o log do SD sem `flush` próprio.
+- `cut_wild_mark_tex`: a textura do balão das criaturas selvagens é lida do `.pck` uma vez por efeito.
+- `[DBG9]` (chave `dbg9`): quadros de mais de 400 ms com pipelines compilados, resumo a cada 30 s, shaders lentos do zoo e estado do cache.
+- Todos desligam com `--no-cut=<chave>` ou `data/no_<chave>`. `DbgV6.VERSION` = v20.
+
+## `.nro` de release e linha `[SWCLK]`
+
+Base: a mesma árvore do `debug-nro3` (bavvtm, Godot 4.7.2-stable, mesmo overlay com rede, `--perf-log` e `args.txt`). Detalhes em `docs/RELEASE-NRO.md`.
+
+- `template_release` (`-O3`, sem `DEBUG_ENABLED`, sem remote debug nem profiler) em `dist/release-nro/`, e `debug-nro4` (o `debug-nro3` com a linha nova) para comparação.
+- `[SWCLK]`, nos dois templates: clocks de CPU, GPU e memória, modo dock ou portátil e `perf_mode`, no boot, a cada 10 s e na saída.
+- No console, jogo 0.9.0 com o `.pck` v20: mapa cerca de 21 fps (46 ms) no release contra cerca de 13 fps (76 ms) no debug; boot da segunda partida 30,8 s contra 37,8 s; interior no release com entrada de 1,6 a 2,7 s e saída de 1,75 a 2,0 s. Os quadros de 10 s da v19 no prewarm não se repetem na segunda partida.
+- Pendente: CPU a 1785 MHz pelo sys-clk (o clock ainda não foi aplicado), quadros da entrada em batalha, NSP independente, glifos dos botões do Switch e licença.
+
