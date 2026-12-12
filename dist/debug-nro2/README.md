@@ -1,2 +1,2 @@
-# .nro debug 2 (correção da queda do debugger remoto)
-Uso pessoal. Não distribua. Base: debug-nro + `NetSocketSwitch` (ver `docs/DEBUG-REMOTO.md`, seção 9). NACP, ícone e romfs iguais ao release. Não testado em Switch real. `dist/debug-nro/` intacto.
+# Debug .nro 2 (fix for the remote debugger drop)
+Personal use. Do not distribute. Base: debug-nro + `NetSocketSwitch` (see `docs/DEBUG-REMOTO.md`, section 9). NACP, icon and romfs the same as release. Not tested on a real Switch. `dist/debug-nro/` untouched.

@@ -1,3 +1,3 @@
-# .nro debug 3 (send completo, relay no Mac, --perf-log)
+# Debug .nro 3 (complete send, relay on the Mac, --perf-log)
 
-Uso pessoal. Não distribua. Base: debug-nro2 + `NetSocketSwitch::send` (TCP_NODELAY, envio completo), logs `[SWNET]` incondicionais no boot, e registro `--perf-log` (CSV em `user://perf-NNN.csv`). Ver `docs/DEBUG-REMOTO.md`, seções 10 e 11. NACP, ícone e romfs iguais ao release. Não testado em Switch real. `debug-nro/` e `debug-nro2/` intactos.
+Personal use. Do not distribute. Base: debug-nro2 + `NetSocketSwitch::send` (TCP_NODELAY, complete send), unconditional `[SWNET]` logs at boot, and `--perf-log` recording (CSV in `user://perf-NNN.csv`). See `docs/DEBUG-REMOTO.md`, sections 10 and 11. NACP, icon and romfs the same as release. Not tested on a real Switch. `debug-nro/` and `debug-nro2/` untouched.

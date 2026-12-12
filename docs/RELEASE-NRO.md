@@ -65,4 +65,4 @@ Format example (the `snprintf` compiled, but the line had never run):
 - [FACT] Map: about 21 fps on release (46 ms median frame) against about 13 fps on debug (76 ms median).
 - [FACT] Boot to the map, on the second boot: 30.8 s on release against 37.8 s on debug. The first boot after the content change recompiles shaders in the prewarm (`docs/OPT-V20.md`).
 - [FACT] Release: entering an interior 1.6 to 2.7 s and leaving 1.75 to 2.0 s.
-- Pending: the round with the CPU at 1785 MHz through sys-clk. The clock has not been applied yet; the `[SWCLK]` line shows the real value.
+- [FACT] CPU at 1785 MHz and GPU at 460 MHz: the game now sets the clocks itself through `clkrst` (`--cpu`/`--gpu`, `args.txt` or `data/cpu_mhz`/`data/gpu_mhz`). On release, handheld, the boot to the map went from 33.2 s to 19.5 s and the map frame from 47.8 ms to 36.0 ms (40 to 80 s). Results, caveats and the `dist/release-nro2/` and `dist/debug-nro5/` templates: `docs/CPU-CLOCK.md`.

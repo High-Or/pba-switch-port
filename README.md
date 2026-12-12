@@ -18,6 +18,7 @@ The game already boots and runs on the Switch. The current phase is **optimizati
 - **Measuring on the console without editing game code:** a debug build of the Godot template with `--remote-debug` over Wi-Fi (through `nxlink`), an editor plugin that records the profiler to CSV (`tools/addons/profiler_export`), a TCP relay that works around a debugger connection drop (`tools/debug_relay.py`), and a `--perf-log` option that writes monitors to a CSV on the SD card. Full flow: `docs/DEBUG-REMOTO.md`.
 - **Testing without pulling the SD card:** `tools-nxlink/` sends the `.nro` through the hbmenu NetLoader and captures the log on the PC. A new `.pck` goes over FTP (an FTP server homebrew running on the console, same Wi-Fi network) straight into the game folder. A test cycle is: copy the `.pck` over FTP, open the hbmenu NetLoader, send the `.nro` with `nxlink`, read the log.
 - **Clock readout:** both templates print a `[SWCLK]` line with the CPU, GPU and memory clocks and the dock/handheld mode at boot and every 10 s (`docs/RELEASE-NRO.md`).
+- **Clock request:** the game can raise the CPU (and optionally the GPU) clock itself through `clkrst`, with `--cpu=<MHz>`/`--gpu=<MHz>` or the files `data/cpu_mhz`/`data/gpu_mhz`, and keeps it applied every 10 s. Results and caveats: `docs/CPU-CLOCK.md`.
 
 ## Progress
 
@@ -59,7 +60,7 @@ Done so far: release and debug template builds; Switch controls mapped (A confir
 
 Open items:
 
-1. **CPU at 1785 MHz:** repeat the overworld measurement with the CPU raised through sys-clk. The clock override has not applied yet; the `[SWCLK]` line shows the real clock, so the test can tell whether it took effect.
+1. **Clocks:** done for handheld. CPU 1785 MHz + GPU 460 MHz cut the boot to the map from 33.2 s to 19.5 s and the map frame from 47.8 ms to 36.0 ms (`docs/CPU-CLOCK.md`). Still open: docked numbers, the `restaurar` line on exit, temperature and battery.
 2. **Battle entry:** the first frames of a battle still cost about 0.6 to 1.3 s each (`docs/OPT-V20.md`, section 1.2).
 3. **A standalone NSP** with the `.pck` inside (see below).
 4. **Switch button glyphs** in the UI instead of keyboard keys.
@@ -79,6 +80,7 @@ You need a Switch with Atmosphere and the hbmenu, an SD card with about 1 GB fre
 3. **Optional `args.txt`** in the same folder, for engine arguments. A working example: `-- --physics-30 --mobile-physics-cap`.
 4. **Launch in title mode.** Open the hbmenu by holding **R** while starting a game (applet mode gives the homebrew much less memory and is a poor fit for this game), then start *Pokémon Battle Advanced*.
 5. **Save data and logs** go to `sdmc:/switch/PokemonBattleAdvanced/data/`. Files named `data/no_<cut>` turn optimizations off; `--perf-log` writes `perf-NNN.csv` there.
+6. **Optional clock boost** (needs the `.nro` from `dist/release-nro2/` or later). To raise the clocks when the game is opened from a forwarder, put one number in `data/cpu_mhz` (for example `1785`) and, optionally, one in `data/gpu_mhz` (for example `460`). `460` is below the 768 MHz docked default, so leave `data/gpu_mhz` out if you play docked. Details: `docs/CPU-CLOCK.md`.
 
 For development, `tools-nxlink/run.sh` sends a new `.nro` over Wi-Fi: press **R** in the title-mode game to open the hbmenu, then **Y** to start the NetLoader. The `.pck` (about 766 MB for game 0.9.0) goes over FTP to the same folder, or through the SD card. The first boot after a new game version rebuilds the shader cache and is about 10 s slower in two frames; that cost does not repeat.
 
