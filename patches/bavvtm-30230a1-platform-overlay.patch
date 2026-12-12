@@ -1,0 +1,979 @@
+diff --git a/platform-overlay/SCsub b/platform-overlay/SCsub
+index b59745f..39e288f 100644
+--- a/platform-overlay/SCsub
++++ b/platform-overlay/SCsub
+@@ -19,6 +19,9 @@ common_switch = [
+   "display_server_switch.cpp",
+   "audio_driver_switch.cpp",
+   "joypad_switch.cpp",
++  "net_socket_switch.cpp",
++  "perf_log_switch.cpp",
++  "clock_log_switch.cpp",
+ ]
+   
+ def generate_nro(target, source, env):
+diff --git a/platform-overlay/net_socket_switch.cpp b/platform-overlay/net_socket_switch.cpp
+new file mode 100644
+index 0000000..c82cd40
+--- /dev/null
++++ b/platform-overlay/net_socket_switch.cpp
+@@ -0,0 +1,178 @@
++#include "net_socket_switch.h"
++
++#include "core/os/os.h"
++
++#include <atomic>
++#include <cerrno>
++#include <cstdarg>
++#include <cstdio>
++
++// Log em stderr (nxlink redireciona stdout e stderr). Limitado: os 64 primeiros eventos e depois 1 a cada 256.
++static std::atomic<uint32_t> g_log_count{ 0 };
++
++static void swnet_log(const char *p_fmt, ...) {
++	uint32_t n = g_log_count.fetch_add(1);
++	if (n >= 64 && (n % 256) != 0) {
++		return;
++	}
++	char buf[256];
++	va_list args;
++	va_start(args, p_fmt);
++	vsnprintf(buf, sizeof(buf), p_fmt, args);
++	va_end(args);
++	fprintf(stderr, "[SWNET #%u] %s\n", (unsigned)n, buf);
++	fflush(stderr);
++}
++
++Ref<NetSocket> NetSocketSwitch::_create_func() {
++	return memnew(NetSocketSwitch);
++}
++
++// Contadores globais, sem limite de log: provam que o caminho de send/recv do Switch roda, mesmo sem anomalia.
++static std::atomic<uint64_t> g_send_calls{ 0 };
++static std::atomic<uint64_t> g_send_bytes{ 0 };
++static std::atomic<uint64_t> g_send_partial{ 0 };
++static std::atomic<uint64_t> g_recv_calls{ 0 };
++
++static void swnet_stats(const char *p_why) {
++	fprintf(stderr, "[SWNET] %s: send_calls=%llu send_bytes=%llu send_parciais=%llu recv_calls=%llu\n", p_why,
++			(unsigned long long)g_send_calls.load(), (unsigned long long)g_send_bytes.load(),
++			(unsigned long long)g_send_partial.load(), (unsigned long long)g_recv_calls.load());
++	fflush(stderr);
++}
++
++void NetSocketSwitch::make_default() {
++	_create = _create_func;
++	fprintf(stderr, "[SWNET] NetSocketSwitch instalado como NetSocket padrao (build %s %s)\n", __DATE__, __TIME__);
++	fflush(stderr);
++}
++
++// Lado do ENVIO. A queda "Connection lost while reading packet payload" aparece no log do EDITOR (Mac),
++// que e quem le o fluxo enviado pelo Switch: o RemoteDebuggerPeerTCP::_read_in do editor le o cabecalho de
++// 4 bytes e pede o payload na mesma iteracao; se o buffer de recepcao do Mac termina exatamente depois do
++// cabecalho, o recv nao bloqueante devolve EWOULDBLOCK e o motor derruba a conexao. O Switch so reduz a chance:
++//  (1) TCP_NODELAY: sem Nagle, uma mensagem pequena sai em um segmento proprio, nao colada ao fim da anterior;
++//  (2) envio completo: o _write_out do motor usa put_partial_data, e um send parcial pode cortar a mensagem em
++//      qualquer byte, inclusive logo depois do cabecalho. Aqui o send espera (poll POLLOUT, ate SEND_WAIT_MS)
++//      e entrega o resto antes de devolver.
++// Nao elimina o caso (segmentacao TCP sob congestionamento continua possivel); o complemento garantido e
++// o relay tools/debug_relay.py no Mac.
++Error NetSocketSwitch::send(const uint8_t *p_buffer, int p_len, int &r_sent) {
++	if (!nodelay_set) {
++		nodelay_set = true;
++		set_tcp_no_delay_enabled(true);
++	}
++
++	int first = 0;
++	Error err = NetSocketUnix::send(p_buffer, p_len, first);
++	const uint64_t calls = g_send_calls.fetch_add(1) + 1;
++	if (calls == 1 || (calls % 2000) == 0) {
++		swnet_stats(calls == 1 ? "primeiro send" : "send periodico");
++	}
++	if (err != OK) {
++		r_sent = 0;
++		if (err != ERR_BUSY) {
++			swnet_log("send falhou: err=%d pediu=%d errno=%d", (int)err, p_len, errno);
++		}
++		return err;
++	}
++
++	int total = first;
++	if (total < p_len) {
++		const uint64_t t0 = OS::get_singleton()->get_ticks_msec();
++		g_send_partial.fetch_add(1);
++		swnet_log("send parcial: pediu=%d aceitou=%d; completando", p_len, first);
++		while (total < p_len) {
++			const uint64_t used = OS::get_singleton()->get_ticks_msec() - t0;
++			if (used >= (uint64_t)switch_net::SEND_WAIT_MS) {
++				swnet_log("send incompleto apos %llu ms: pediu=%d enviou=%d", (unsigned long long)used, p_len, total);
++				break;
++			}
++			if (NetSocketUnix::poll(POLL_TYPE_OUT, (int)(switch_net::SEND_WAIT_MS - used)) != OK) {
++				continue;
++			}
++			int n = 0;
++			Error e2 = NetSocketUnix::send(p_buffer + total, p_len - total, n);
++			if (e2 == ERR_BUSY) {
++				continue;
++			}
++			if (e2 != OK) {
++				swnet_log("send falhou no complemento: err=%d enviou=%d de %d errno=%d", (int)e2, total, p_len, errno);
++				break;
++			}
++			total += n;
++		}
++	}
++
++	g_send_bytes.fetch_add((uint64_t)total);
++	r_sent = total;
++	return OK;
++}
++
++Error NetSocketSwitch::recv(uint8_t *p_buffer, int p_len, int &r_read) {
++	g_recv_calls.fetch_add(1);
++	Error err = NetSocketUnix::recv(p_buffer, p_len, r_read);
++	const int e = errno; // aproximado: lido logo apos o recv.
++
++	if (err == OK) {
++		if (r_read == 0) {
++			tracker.reset();
++			swnet_log("recv EOF (peer fechou): pediu=%d leu=0 errno=%d", p_len, e);
++			return err;
++		}
++		if (r_read < p_len) {
++			swnet_log("recv parcial: pediu=%d leu=%d", p_len, r_read);
++		}
++		tracker.after_recv(p_len, r_read);
++		return err;
++	}
++
++	if (err == ERR_BUSY) {
++		if (tracker.should_wait_for_payload()) {
++			tracker.reset();
++			const uint64_t t0 = OS::get_singleton()->get_ticks_msec();
++			Error pe = NetSocketUnix::poll(POLL_TYPE_IN, switch_net::PAYLOAD_WAIT_MS);
++			if (pe == OK) {
++				err = NetSocketUnix::recv(p_buffer, p_len, r_read);
++				const int e2 = errno;
++				swnet_log("payload ausente apos cabecalho de 4 bytes; esperou %llu ms; 2o recv: err=%d pediu=%d leu=%d errno=%d",
++						(unsigned long long)(OS::get_singleton()->get_ticks_msec() - t0), (int)err, p_len, r_read, e2);
++				if (err == OK && r_read > 0) {
++					return err;
++				}
++			} else {
++				swnet_log("payload ausente apos cabecalho de 4 bytes; poll=%d apos %llu ms (limite %d); pediu=%d errno=%d",
++						(int)pe, (unsigned long long)(OS::get_singleton()->get_ticks_msec() - t0), switch_net::PAYLOAD_WAIT_MS, p_len, errno);
++			}
++		}
++		return err;
++	}
++
++	tracker.reset();
++	swnet_log("recv falhou: err=%d pediu=%d leu=%d errno=%d", (int)err, p_len, r_read, e);
++	return err;
++}
++
++int NetSocketSwitch::get_available_bytes() const {
++	const int n = NetSocketUnix::get_available_bytes();
++	const int e = errno;
++	if (n > 0) {
++		return n;
++	}
++
++	// FIONREAD falhou (-1) ou devolveu 0. Pergunta ao recv(MSG_PEEK), que nao depende do ioctl. 0 de peek e
++	// EOF (o StreamPeerSocket::poll usa 0 para detectar FIN), entao nesse caso continua 0.
++	uint8_t tmp[2048];
++	int peeked = 0;
++	IPAddress ip;
++	uint16_t port = 0;
++	Error pe = const_cast<NetSocketSwitch *>(this)->NetSocketUnix::recvfrom(tmp, sizeof(tmp), peeked, ip, port, true);
++	if (pe == OK && peeked > 0) {
++		swnet_log("FIONREAD=%d (errno=%d) mas MSG_PEEK achou %d bytes; usando o peek", n, e, peeked);
++		return peeked;
++	}
++	if (n < 0) {
++		swnet_log("FIONREAD falhou: errno=%d; peek err=%d leu=%d", e, (int)pe, peeked);
++	}
++	return n;
++}
+diff --git a/platform-overlay/net_socket_switch.h b/platform-overlay/net_socket_switch.h
+new file mode 100644
+index 0000000..8756d97
+--- /dev/null
++++ b/platform-overlay/net_socket_switch.h
+@@ -0,0 +1,25 @@
++#pragma once
++
++#include "drivers/unix/net_socket_unix.h"
++
++#include "switch_net_policy.h"
++
++// Socket TCP do Switch: NetSocketUnix com (1) espera limitada pelo payload logo apos um cabecalho de
++// 4 bytes, (2) get_available_bytes que nao depende so de ioctl(FIONREAD) e (3) logs em stderr (nxlink)
++// de leitura parcial, EOF e erro, com errno e bytes pedidos/lidos.
++class NetSocketSwitch : public NetSocketUnix {
++	GDSOFTCLASS(NetSocketSwitch, NetSocketUnix);
++
++	switch_net::RecvTracker tracker;
++	bool nodelay_set = false;
++
++	static Ref<NetSocket> _create_func();
++
++public:
++	static void make_default();
++
++	// Envio (Switch -> editor): TCP_NODELAY e envio completo. Ver net_socket_switch.cpp.
++	virtual Error send(const uint8_t *p_buffer, int p_len, int &r_sent) override;
++	virtual Error recv(uint8_t *p_buffer, int p_len, int &r_read) override;
++	virtual int get_available_bytes() const override;
++};
+diff --git a/platform-overlay/os_switch.cpp b/platform-overlay/os_switch.cpp
+index ad237d1..3aed972 100644
+--- a/platform-overlay/os_switch.cpp
++++ b/platform-overlay/os_switch.cpp
+@@ -5,6 +5,9 @@
+ #include "core/os/main_loop.h"
+ #include "main/main.h"
+ #include "display_server_switch.h"
++#include "net_socket_switch.h"
++#include "perf_log_switch.h"
++#include "clock_log_switch.h"
+ 
+ #include <cstring>
+ 
+@@ -16,6 +19,7 @@ void OS_Switch::alert(const String &p_alert, const String &p_title) {
+ 
+ void OS_Switch::initialize() {
+ 	OS_Unix::initialize_core();
++	NetSocketSwitch::make_default();
+ }
+ 
+ void OS_Switch::initialize_joypads() {
+@@ -150,6 +154,8 @@ void OS_Switch::run() {
+ 	}
+ 
+ 	main_loop->initialize();
++	PerfLogSwitch::init();
++	ClockLogSwitch::init();
+ 
+ #if defined(DEBUG_ENABLED) || defined(ENABLE_NXLINK)
+ 	bool first_frame = true;
+@@ -180,10 +186,21 @@ void OS_Switch::run() {
+ 			}
+ 		}
+ 
++		const bool perf_log = PerfLogSwitch::is_enabled();
++		if (perf_log) {
++			PerfLogSwitch::frame_begin();
++		}
+ 		DisplayServer::get_singleton()->process_events();
++		if (perf_log) {
++			PerfLogSwitch::events_done();
++		}
+ 		if (Main::iteration()) {
+ 			break;
+ 		}
++		if (perf_log) {
++			PerfLogSwitch::frame_end();
++		}
++		ClockLogSwitch::poll(armGetSystemTick());
+ 
+ #if defined(DEBUG_ENABLED) || defined(ENABLE_NXLINK)
+ 		if (first_frame) {
+@@ -193,6 +210,8 @@ void OS_Switch::run() {
+ #endif
+ 	}
+ 
++	PerfLogSwitch::shutdown();
++	ClockLogSwitch::shutdown();
+ 	main_loop->finalize();
+ }
+ 
+diff --git a/platform-overlay/switch_net_policy.h b/platform-overlay/switch_net_policy.h
+new file mode 100644
+index 0000000..a41bf18
+--- /dev/null
++++ b/platform-overlay/switch_net_policy.h
+@@ -0,0 +1,25 @@
++#pragma once
++
++// Politica de leitura de socket do Switch, sem dependencia do motor (compartilhada com o teste no Mac).
++//
++// O RemoteDebuggerPeerTCP::_read_in do Godot le o cabecalho de 4 bytes e, na mesma iteracao, pede o
++// payload com recv nao bloqueante. Se o payload ainda nao chegou, o recv devolve EWOULDBLOCK, o
++// StreamPeerSocket devolve OK com 0 bytes e o motor trata isso como "Connection lost while reading
++// packet payload". Aqui detectamos "acabou de ler um cabecalho de 4 bytes" para que a camada de socket
++// espere (com limite) o payload em vez de devolver EWOULDBLOCK.
++
++namespace switch_net {
++
++constexpr int HEADER_LEN = 4;
++constexpr int PAYLOAD_WAIT_MS = 500;
++constexpr int SEND_WAIT_MS = 500;
++
++struct RecvTracker {
++	bool header_just_read = false;
++
++	void after_recv(int p_len, int p_read) { header_just_read = (p_len == HEADER_LEN && p_read == HEADER_LEN); }
++	void reset() { header_just_read = false; }
++	bool should_wait_for_payload() const { return header_just_read; }
++};
++
++} // namespace switch_net
+diff --git a/platform-overlay/clock_log_switch.cpp b/platform-overlay/clock_log_switch.cpp
+new file mode 100644
+index 0000000..4794c32
+--- /dev/null
++++ b/platform-overlay/clock_log_switch.cpp
+@@ -0,0 +1,358 @@
++#include "clock_log_switch.h"
++
++#include "switch_wrap.h"
++
++#include "core/os/os.h"
++#include "core/string/ustring.h"
++
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++bool ClockLogSwitch::ready = false;
++bool ClockLogSwitch::use_clkrst = false;
++uint64_t ClockLogSwitch::next_tick = UINT64_MAX;
++uint64_t ClockLogSwitch::interval_ticks = 0;
++uint64_t ClockLogSwitch::start_tick = 0;
++
++enum {
++	CLK_CPU = 0,
++	CLK_GPU = 1,
++	CLK_EMC = 2,
++};
++
++static ClkrstSession clk_sessions[3];
++static bool clk_session_open[3] = { false, false, false };
++static const PcvModuleId CLK_IDS[3] = { PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC };
++static const PcvModule PCV_IDS[3] = { PcvModule_CpuBus, PcvModule_GPU, PcvModule_EMC };
++
++// Frequencias aceitas, em Hz, como o sistema as usa (tabela de configuracoes do apm e tabela de clocks
++// do sys-clk). CPU: 1020 e o clock normal de jogo, 1785 o do modo boost. GPU: 460,8 MHz e o maximo em
++// portatil e 768 MHz o clock normal em dock.
++static const uint32_t CPU_ALLOWED_HZ[] = { 1020000000, 1224000000, 1428000000, 1581000000, 1785000000 };
++static const uint32_t GPU_ALLOWED_HZ[] = { 76800000, 153600000, 230400000, 307200000, 384000000,
++	460800000, 537600000, 614400000, 691200000, 768000000 };
++static const uint32_t GPU_MAX_HZ_HANDHELD = 460800000;
++static const uint32_t GPU_MAX_HZ_DOCK = 768000000;
++// Diferenca abaixo da qual a leitura conta como o valor pedido.
++static const uint32_t MATCH_TOLERANCE_HZ = 2000000;
++
++struct ClockRequest {
++	bool active = false;
++	int mhz = 0;
++	uint32_t hz = 0;
++	const char *source = "";
++	// Clock que o sistema tinha antes do pedido, por modo (0 = portatil, 1 = dock). 0 = desconhecido.
++	uint32_t original_hz[2] = { 0, 0 };
++	// Ultimo modo em que a recusa por limite de modo foi registrada (-1 = nenhum).
++	int cap_logged_mode = -1;
++};
++
++static ClockRequest requests[2]; // CLK_CPU e CLK_GPU
++static const char *REQ_NAMES[2] = { "cpu", "gpu" };
++
++static int _mode_index() {
++	return appletGetOperationMode() == AppletOperationMode_Console ? 1 : 0;
++}
++
++static const char *_mode_name(int p_mode) {
++	return p_mode == 1 ? "dock" : "portatil";
++}
++
++static Result _get_hz(int p_module, uint32_t *r_hz, bool p_use_clkrst) {
++	*r_hz = 0;
++	if (p_use_clkrst) {
++		if (!clk_session_open[p_module]) {
++			return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
++		}
++		return clkrstGetClockRate(&clk_sessions[p_module], r_hz);
++	}
++	return pcvGetClockRate(PCV_IDS[p_module], r_hz);
++}
++
++static Result _set_hz(int p_module, uint32_t p_hz, bool p_use_clkrst) {
++	if (p_use_clkrst) {
++		if (!clk_session_open[p_module]) {
++			return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
++		}
++		return clkrstSetClockRate(&clk_sessions[p_module], p_hz);
++	}
++	return pcvSetClockRate(PCV_IDS[p_module], p_hz);
++}
++
++static uint32_t _gpu_max_hz(int p_mode) {
++	return p_mode == 1 ? GPU_MAX_HZ_DOCK : GPU_MAX_HZ_HANDHELD;
++}
++
++static bool _matches(uint32_t p_a, uint32_t p_b) {
++	const uint32_t d = p_a > p_b ? p_a - p_b : p_b - p_a;
++	return d < MATCH_TOLERANCE_HZ;
++}
++
++// Converte "<MHz>" (inteiro, parte decimal descartada pela tabela: 460 = 460,8 MHz) para o Hz da lista.
++// Devolve 0 se o texto nao for um inteiro ou se o valor nao estiver na lista.
++static uint32_t _lookup_hz(const String &p_text, int p_module, int &r_mhz) {
++	r_mhz = 0;
++	const String t = p_text.strip_edges();
++	if (t.is_empty() || !t.is_valid_int()) {
++		return 0;
++	}
++	r_mhz = t.to_int();
++	const uint32_t *table = p_module == CLK_CPU ? CPU_ALLOWED_HZ : GPU_ALLOWED_HZ;
++	const int count = p_module == CLK_CPU ? (int)(sizeof(CPU_ALLOWED_HZ) / sizeof(uint32_t)) : (int)(sizeof(GPU_ALLOWED_HZ) / sizeof(uint32_t));
++	for (int i = 0; i < count; i++) {
++		if ((int)(table[i] / 1000000) == r_mhz) {
++			return table[i];
++		}
++	}
++	return 0;
++}
++
++static void _list_allowed(int p_module, char *r_buf, size_t p_size) {
++	const uint32_t *table = p_module == CLK_CPU ? CPU_ALLOWED_HZ : GPU_ALLOWED_HZ;
++	const int count = p_module == CLK_CPU ? (int)(sizeof(CPU_ALLOWED_HZ) / sizeof(uint32_t)) : (int)(sizeof(GPU_ALLOWED_HZ) / sizeof(uint32_t));
++	size_t used = 0;
++	r_buf[0] = '\0';
++	for (int i = 0; i < count && used < p_size; i++) {
++		int n = snprintf(r_buf + used, p_size - used, "%s%u", i ? "," : "", (unsigned)(table[i] / 1000000));
++		if (n < 0) {
++			break;
++		}
++		used += (size_t)n;
++	}
++}
++
++static bool _read_small_file(const String &p_path, String &r_text) {
++	FILE *f = fopen(p_path.utf8().get_data(), "r");
++	if (!f) {
++		return false;
++	}
++	char buf[32];
++	size_t n = fread(buf, 1, sizeof(buf) - 1, f);
++	fclose(f);
++	buf[n] = '\0';
++	r_text = String(buf);
++	return true;
++}
++
++// Ordem: argumento (nxlink ou args.txt) e, sem argumento, o arquivo data/<nome>_mhz.
++static void _read_requests() {
++	String values[2];
++	bool given[2] = { false, false };
++	const char *sources[2] = { "", "" };
++	List<String> all_args = OS::get_singleton()->get_cmdline_args();
++	List<String> uargs = OS::get_singleton()->get_cmdline_user_args();
++	for (const String &a : uargs) {
++		all_args.push_back(a);
++	}
++	for (const String &a : all_args) {
++		for (int m = 0; m < 2; m++) {
++			const String prefix = vformat("--%s=", REQ_NAMES[m]);
++			if (a.begins_with(prefix)) {
++				values[m] = a.substr(prefix.length());
++				given[m] = true;
++				sources[m] = "arg";
++			}
++		}
++	}
++	const String data_dir = OS::get_singleton()->get_user_data_dir();
++	for (int m = 0; m < 2; m++) {
++		if (given[m]) {
++			continue;
++		}
++		String text;
++		if (_read_small_file(data_dir.path_join(vformat("%s_mhz", REQ_NAMES[m])), text) && !text.strip_edges().is_empty()) {
++			values[m] = text;
++			given[m] = true;
++			sources[m] = "arquivo";
++		}
++	}
++
++	for (int m = 0; m < 2; m++) {
++		if (!given[m]) {
++			continue;
++		}
++		int mhz = 0;
++		const uint32_t hz = _lookup_hz(values[m], m, mhz);
++		if (hz == 0) {
++			char allowed[96];
++			_list_allowed(m, allowed, sizeof(allowed));
++			fprintf(stderr, "[SWCLK] set %s=%s recusado (%s): fora da lista %s MHz; clock nao alterado\n",
++					REQ_NAMES[m], values[m].strip_edges().utf8().get_data(), sources[m], allowed);
++			continue;
++		}
++		requests[m].active = true;
++		requests[m].mhz = mhz;
++		requests[m].hz = hz;
++		requests[m].source = sources[m];
++	}
++}
++
++// Aplica o pedido do modulo. p_boot: primeira aplicacao (linha "set"); senao, reaplicacao no tick.
++static void _apply(int p_module, bool p_boot, bool p_use_clkrst) {
++	ClockRequest &req = requests[p_module];
++	const int mode = _mode_index();
++
++	if (p_module == CLK_GPU && req.hz > _gpu_max_hz(mode)) {
++		if (req.cap_logged_mode != mode) {
++			req.cap_logged_mode = mode;
++			fprintf(stderr, "[SWCLK] set gpu=%d nao aplicado: acima de %u MHz no modo %s\n",
++					req.mhz, (unsigned)(_gpu_max_hz(mode) / 1000000), _mode_name(mode));
++		}
++		return;
++	}
++	req.cap_logged_mode = -1;
++
++	uint32_t cur = 0;
++	const Result rc_get = _get_hz(p_module, &cur, p_use_clkrst);
++	if (R_SUCCEEDED(rc_get) && _matches(cur, req.hz) && !p_boot) {
++		return;
++	}
++	// O valor lido antes do primeiro pedido neste modo e o clock que o sistema escolheu.
++	if (R_SUCCEEDED(rc_get) && req.original_hz[mode] == 0 && !_matches(cur, req.hz)) {
++		req.original_hz[mode] = cur;
++	}
++
++	const Result rc = _set_hz(p_module, req.hz, p_use_clkrst);
++	if (p_boot) {
++		fprintf(stderr, "[SWCLK] set %s=%d rc=0x%x origem=%s antes=%.1fMHz modo=%s%s\n",
++				REQ_NAMES[p_module], req.mhz, (unsigned)rc, req.source, cur / 1e6, _mode_name(mode),
++				R_FAILED(rc) ? "; pedido desligado" : "");
++		if (R_FAILED(rc)) {
++			// Sem permissao ou sem suporte: nao repete a cada tick. Nada foi alterado, nada a restaurar.
++			req.active = false;
++		}
++	} else {
++		fprintf(stderr, "[SWCLK] reaplicar %s=%d rc=0x%x lido=%.1fMHz modo=%s\n",
++				REQ_NAMES[p_module], req.mhz, (unsigned)rc, cur / 1e6, _mode_name(mode));
++	}
++}
++
++static void _restore(int p_module, bool p_use_clkrst) {
++	ClockRequest &req = requests[p_module];
++	if (!req.active) {
++		return;
++	}
++	const int mode = _mode_index();
++	uint32_t hz = req.original_hz[mode];
++	if (hz == 0 && p_module == CLK_CPU) {
++		// O clock de CPU do sistema e o mesmo nos dois modos.
++		hz = req.original_hz[1 - mode];
++	}
++	if (hz == 0) {
++		// Nada foi alterado neste modo, ou o valor original nao foi lido: nao ha o que restaurar.
++		fprintf(stderr, "[SWCLK] restaurar %s: sem valor original no modo %s; mantido\n", REQ_NAMES[p_module], _mode_name(mode));
++		return;
++	}
++	const Result rc = _set_hz(p_module, hz, p_use_clkrst);
++	fprintf(stderr, "[SWCLK] restaurar %s=%.1fMHz rc=0x%x modo=%s\n", REQ_NAMES[p_module], hz / 1e6, (unsigned)rc, _mode_name(mode));
++}
++
++static void _atexit_shutdown() {
++	ClockLogSwitch::shutdown();
++}
++
++void ClockLogSwitch::init() {
++	start_tick = armGetSystemTick();
++	interval_ticks = armGetSystemTickFreq() * 10;
++	next_tick = start_tick + interval_ticks;
++
++	_read_requests();
++
++	Result rc;
++	if (hosversionAtLeast(8, 0, 0)) {
++		use_clkrst = true;
++		rc = clkrstInitialize();
++		if (R_SUCCEEDED(rc)) {
++			for (int i = 0; i < 3; i++) {
++				Result rs = clkrstOpenSession(&clk_sessions[i], CLK_IDS[i], 3);
++				clk_session_open[i] = R_SUCCEEDED(rs);
++				if (R_FAILED(rs)) {
++					fprintf(stderr, "[SWCLK] clkrstOpenSession(0x%08x) falhou: 0x%x\n", (unsigned)CLK_IDS[i], (unsigned)rs);
++				}
++			}
++		}
++	} else {
++		use_clkrst = false;
++		rc = pcvInitialize();
++	}
++
++	if (R_FAILED(rc)) {
++		fprintf(stderr, "[SWCLK] %s falhou: 0x%x; sem leitura de clock\n", use_clkrst ? "clkrstInitialize" : "pcvInitialize", (unsigned)rc);
++		for (int m = 0; m < 2; m++) {
++			if (requests[m].active) {
++				fprintf(stderr, "[SWCLK] set %s=%d nao aplicado: servico de clock indisponivel\n", REQ_NAMES[m], requests[m].mhz);
++				requests[m].active = false;
++			}
++		}
++		next_tick = UINT64_MAX;
++		return;
++	}
++	ready = true;
++	for (int m = 0; m < 2; m++) {
++		if (requests[m].active) {
++			_apply(m, true, use_clkrst);
++		}
++	}
++	if (requests[CLK_CPU].active || requests[CLK_GPU].active) {
++		// Caminho de saida que nao passa pelo fim de OS_Switch::run (exit() direto).
++		atexit(_atexit_shutdown);
++	}
++	_log("boot");
++}
++
++void ClockLogSwitch::_enforce() {
++	if (!ready) {
++		return;
++	}
++	for (int m = 0; m < 2; m++) {
++		if (requests[m].active) {
++			_apply(m, false, use_clkrst);
++		}
++	}
++}
++
++void ClockLogSwitch::_log(const char *p_tag) {
++	if (!ready) {
++		return;
++	}
++	u32 hz[3] = { 0, 0, 0 };
++	Result rcs[3] = { 0, 0, 0 };
++	for (int i = 0; i < 3; i++) {
++		rcs[i] = _get_hz(i, &hz[i], use_clkrst);
++		if (R_FAILED(rcs[i])) {
++			hz[i] = 0;
++		}
++	}
++	const AppletOperationMode mode = appletGetOperationMode();
++	const ApmPerformanceMode perf = appletGetPerformanceMode();
++	const double t_s = (double)armTicksToNs(armGetSystemTick() - start_tick) / 1e9;
++	fprintf(stderr, "[SWCLK] %s t=%.1fs cpu=%.1fMHz gpu=%.1fMHz emc=%.1fMHz modo=%s perf_mode=%d api=%s rc=0x%x/0x%x/0x%x\n",
++			p_tag, t_s, hz[0] / 1e6, hz[1] / 1e6, hz[2] / 1e6,
++			mode == AppletOperationMode_Console ? "dock" : "portatil", (int)perf,
++			use_clkrst ? "clkrst" : "pcv", (unsigned)rcs[0], (unsigned)rcs[1], (unsigned)rcs[2]);
++}
++
++void ClockLogSwitch::shutdown() {
++	if (!ready) {
++		return;
++	}
++	for (int m = 0; m < 2; m++) {
++		_restore(m, use_clkrst);
++		requests[m].active = false;
++	}
++	_log("fim");
++	ready = false;
++	next_tick = UINT64_MAX;
++	if (use_clkrst) {
++		for (int i = 0; i < 3; i++) {
++			if (clk_session_open[i]) {
++				clkrstCloseSession(&clk_sessions[i]);
++				clk_session_open[i] = false;
++			}
++		}
++		clkrstExit();
++	} else {
++		pcvExit();
++	}
++}
+diff --git a/platform-overlay/clock_log_switch.h b/platform-overlay/clock_log_switch.h
+new file mode 100644
+index 0000000..7e9cf3e
+--- /dev/null
++++ b/platform-overlay/clock_log_switch.h
+@@ -0,0 +1,34 @@
++#pragma once
++
++#include <cstdint>
++
++// Linha de log com os clocks reais de CPU, GPU e memoria (EMC) e o modo (portatil ou dock), no boot e
++// a cada 10 s. Usa clkrst no firmware 8.0.0+ e pcv antes disso. Saida em stderr (nxlink ou logs.txt).
++// Custo: um teste de tick por quadro e tres chamadas de servico a cada 10 s, na thread principal.
++//
++// Pedido de clock opcional: --cpu=<MHz> e --gpu=<MHz> (argumento, args.txt ou os arquivos
++// data/cpu_mhz e data/gpu_mhz). So valores de uma lista fixa de frequencias do HOS sao aceitos; outro
++// valor e recusado com uma linha de log. Sem pedido, o comportamento e so a leitura. Com pedido, o
++// clock e reaplicado no tick de 10 s quando o sistema o troca (dock, sono, modo) e o clock original
++// do sistema e restaurado na saida.
++class ClockLogSwitch {
++	static bool ready;
++	static bool use_clkrst;
++	static uint64_t next_tick;
++	static uint64_t interval_ticks;
++	static uint64_t start_tick;
++
++	static void _log(const char *p_tag);
++	static void _enforce();
++
++public:
++	static void init();
++	static inline void poll(uint64_t p_now_tick) {
++		if (p_now_tick >= next_tick) {
++			_enforce();
++			_log("periodico");
++			next_tick = p_now_tick + interval_ticks;
++		}
++	}
++	static void shutdown();
++};
+diff --git a/platform-overlay/perf_log_switch.cpp b/platform-overlay/perf_log_switch.cpp
+new file mode 100644
+index 0000000..3d434e6
+--- /dev/null
++++ b/platform-overlay/perf_log_switch.cpp
+@@ -0,0 +1,202 @@
++#include "perf_log_switch.h"
++
++#include "core/config/engine.h"
++#include "core/config/project_settings.h"
++#include "core/os/os.h"
++#include "main/performance.h"
++#include "scene/main/node.h"
++#include "scene/main/scene_tree.h"
++#include "servers/rendering/rendering_server.h"
++
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++bool PerfLogSwitch::enabled = false;
++int PerfLogSwitch::every = 1;
++Ref<FileAccess> PerfLogSwitch::file;
++std::string PerfLogSwitch::pending;
++uint64_t PerfLogSwitch::t_start_us = 0;
++uint64_t PerfLogSwitch::t_last_row_us = 0;
++uint64_t PerfLogSwitch::t_last_flush_us = 0;
++uint64_t PerfLogSwitch::t_frame_begin_us = 0;
++uint64_t PerfLogSwitch::t_events_done_us = 0;
++int PerfLogSwitch::frames_in_row = 0;
++double PerfLogSwitch::iter_sum_ms = 0;
++double PerfLogSwitch::iter_max_ms = 0;
++double PerfLogSwitch::events_max_ms = 0;
++
++static const char *PERF_HEADER =
++		"frame,t_ms,frames,dt_ms,fps_engine,iter_avg_ms,iter_max_ms,events_max_ms,"
++		"mon_process_max_ms,mon_physics_max_ms,mon_nav_max_ms,rs_setup_cpu_ms,"
++		"draw_calls,primitives,objects_in_frame,objects,nodes,orphan_nodes,resources,"
++		"mem_static_b,mem_static_max_b,vram_b,tex_mem_b,buf_mem_b,"
++		"p3d_active,p3d_pairs,p3d_islands,p2d_active,p2d_pairs,p2d_islands,audio_latency_ms,scene\n";
++
++static bool _parse_every(const String &p_arg, int &r_every, bool &r_found) {
++	// Aceita --perf-log, --perf-log=N e --perf-log-every=N.
++	if (p_arg == "--perf-log") {
++		r_found = true;
++		return true;
++	}
++	if (p_arg.begins_with("--perf-log=")) {
++		r_found = true;
++		r_every = p_arg.substr(String("--perf-log=").length()).to_int();
++		return true;
++	}
++	if (p_arg.begins_with("--perf-log-every=")) {
++		r_found = true;
++		r_every = p_arg.substr(String("--perf-log-every=").length()).to_int();
++		return true;
++	}
++	return false;
++}
++
++void PerfLogSwitch::init() {
++	bool found = false;
++	int n = 1;
++	List<String> args = OS::get_singleton()->get_cmdline_args();
++	for (const String &a : args) {
++		_parse_every(a, n, found);
++	}
++	List<String> uargs = OS::get_singleton()->get_cmdline_user_args();
++	for (const String &a : uargs) {
++		_parse_every(a, n, found);
++	}
++	if (!found) {
++		return;
++	}
++	every = n < 1 ? 1 : n;
++
++	String path;
++	for (int i = 1; i < 1000; i++) {
++		path = vformat("user://perf-%03d.csv", i);
++		if (!FileAccess::exists(path)) {
++			break;
++		}
++	}
++	file = FileAccess::open(path, FileAccess::WRITE);
++	if (file.is_null()) {
++		fprintf(stderr, "[PERF] nao consegui abrir %s para escrita; registro desligado\n", path.utf8().get_data());
++		fflush(stderr);
++		return;
++	}
++	file->store_buffer((const uint8_t *)PERF_HEADER, strlen(PERF_HEADER));
++	file->flush();
++
++	enabled = true;
++	t_start_us = OS::get_singleton()->get_ticks_usec();
++	t_last_row_us = t_start_us;
++	t_last_flush_us = t_start_us;
++	fprintf(stderr, "[PERF] gravando %s (%s) a cada %d quadro(s)\n", path.utf8().get_data(),
++			ProjectSettings::get_singleton()->globalize_path(path).utf8().get_data(), every);
++	fflush(stderr);
++}
++
++void PerfLogSwitch::frame_begin() {
++	t_frame_begin_us = OS::get_singleton()->get_ticks_usec();
++}
++
++void PerfLogSwitch::events_done() {
++	t_events_done_us = OS::get_singleton()->get_ticks_usec();
++}
++
++void PerfLogSwitch::frame_end() {
++	const uint64_t now = OS::get_singleton()->get_ticks_usec();
++	const double iter_ms = (now - t_events_done_us) / 1000.0;
++	const double ev_ms = (t_events_done_us - t_frame_begin_us) / 1000.0;
++	iter_sum_ms += iter_ms;
++	if (iter_ms > iter_max_ms) {
++		iter_max_ms = iter_ms;
++	}
++	if (ev_ms > events_max_ms) {
++		events_max_ms = ev_ms;
++	}
++	frames_in_row++;
++	if (frames_in_row >= every) {
++		_write_row(now);
++	}
++	if (now - t_last_flush_us >= 1000000) {
++		_flush();
++		t_last_flush_us = now;
++	}
++}
++
++void PerfLogSwitch::_write_row(uint64_t p_now_us) {
++	Performance *perf = Performance::get_singleton();
++	RenderingServer *rs = RenderingServer::get_singleton();
++
++	String scene;
++	if (SceneTree *tree = SceneTree::get_singleton()) {
++		if (Node *cur = tree->get_current_scene()) {
++			scene = cur->get_scene_file_path();
++		}
++	}
++	const CharString scene_u8 = scene.utf8();
++
++	const double dt_ms = (p_now_us - t_last_row_us) / 1000.0;
++	char buf[768];
++	int len = snprintf(buf, sizeof(buf),
++			"%llu,%.1f,%d,%.2f,%d,%.2f,%.2f,%.2f,"
++			"%.2f,%.2f,%.2f,%.2f,"
++			"%d,%d,%d,%d,%d,%d,%d,"
++			"%lld,%lld,%lld,%lld,%lld,"
++			"%d,%d,%d,%d,%d,%d,%.2f,%s\n",
++			(unsigned long long)Engine::get_singleton()->get_process_frames(),
++			(p_now_us - t_start_us) / 1000.0, frames_in_row, dt_ms,
++			(int)Engine::get_singleton()->get_frames_per_second(),
++			iter_sum_ms / (frames_in_row > 0 ? frames_in_row : 1), iter_max_ms, events_max_ms,
++			perf->get_monitor(Performance::TIME_PROCESS) * 1000.0,
++			perf->get_monitor(Performance::TIME_PHYSICS_PROCESS) * 1000.0,
++			perf->get_monitor(Performance::TIME_NAVIGATION_PROCESS) * 1000.0,
++			rs ? rs->get_frame_setup_time_cpu() : -1.0,
++			(int)perf->get_monitor(Performance::RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
++			(int)perf->get_monitor(Performance::RENDER_TOTAL_PRIMITIVES_IN_FRAME),
++			(int)perf->get_monitor(Performance::RENDER_TOTAL_OBJECTS_IN_FRAME),
++			(int)perf->get_monitor(Performance::OBJECT_COUNT),
++			(int)perf->get_monitor(Performance::OBJECT_NODE_COUNT),
++			(int)perf->get_monitor(Performance::OBJECT_ORPHAN_NODE_COUNT),
++			(int)perf->get_monitor(Performance::OBJECT_RESOURCE_COUNT),
++			(long long)perf->get_monitor(Performance::MEMORY_STATIC),
++			(long long)perf->get_monitor(Performance::MEMORY_STATIC_MAX),
++			(long long)perf->get_monitor(Performance::RENDER_VIDEO_MEM_USED),
++			(long long)perf->get_monitor(Performance::RENDER_TEXTURE_MEM_USED),
++			(long long)perf->get_monitor(Performance::RENDER_BUFFER_MEM_USED),
++			(int)perf->get_monitor(Performance::PHYSICS_3D_ACTIVE_OBJECTS),
++			(int)perf->get_monitor(Performance::PHYSICS_3D_COLLISION_PAIRS),
++			(int)perf->get_monitor(Performance::PHYSICS_3D_ISLAND_COUNT),
++			(int)perf->get_monitor(Performance::PHYSICS_2D_ACTIVE_OBJECTS),
++			(int)perf->get_monitor(Performance::PHYSICS_2D_COLLISION_PAIRS),
++			(int)perf->get_monitor(Performance::PHYSICS_2D_ISLAND_COUNT),
++			perf->get_monitor(Performance::AUDIO_OUTPUT_LATENCY) * 1000.0,
++			scene_u8.get_data());
++	if (len > 0) {
++		pending.append(buf, len < (int)sizeof(buf) ? len : (int)sizeof(buf) - 1);
++	}
++
++	t_last_row_us = p_now_us;
++	frames_in_row = 0;
++	iter_sum_ms = 0;
++	iter_max_ms = 0;
++	events_max_ms = 0;
++}
++
++void PerfLogSwitch::_flush() {
++	if (file.is_null()) {
++		return;
++	}
++	if (!pending.empty()) {
++		file->store_buffer((const uint8_t *)pending.data(), pending.size());
++		pending.clear();
++	}
++	file->flush();
++}
++
++void PerfLogSwitch::shutdown() {
++	if (!enabled) {
++		return;
++	}
++	_flush();
++	file.unref();
++	enabled = false;
++}
+diff --git a/platform-overlay/perf_log_switch.h b/platform-overlay/perf_log_switch.h
+new file mode 100644
+index 0000000..00b1475
+--- /dev/null
++++ b/platform-overlay/perf_log_switch.h
+@@ -0,0 +1,39 @@
++#pragma once
++
++#include "core/io/file_access.h"
++#include "core/string/ustring.h"
++
++#include <cstdint>
++#include <string>
++
++// Registro de desempenho no proprio Switch, sem rede. Ligado por argumento (--perf-log ou --perf-log=N, ou
++// --perf-log-every=N; N = quadros por linha, padrao 1). Grava user://perf-NNN.csv (no console:
++// sdmc:/switch/PokemonBattleAdvanced/data/perf-NNN.csv) e faz flush a cada ~1 s. Desligado, o custo por
++// quadro e um teste de bool. Roda na thread principal, depois de Main::iteration().
++class PerfLogSwitch {
++	static bool enabled;
++	static int every;
++	static Ref<FileAccess> file;
++	static std::string pending;
++
++	static uint64_t t_start_us;
++	static uint64_t t_last_row_us;
++	static uint64_t t_last_flush_us;
++	static uint64_t t_frame_begin_us;
++	static uint64_t t_events_done_us;
++	static int frames_in_row;
++	static double iter_sum_ms;
++	static double iter_max_ms;
++	static double events_max_ms;
++
++	static void _write_row(uint64_t p_now_us);
++	static void _flush();
++
++public:
++	static void init();
++	static inline bool is_enabled() { return enabled; }
++	static void frame_begin();
++	static void events_done();
++	static void frame_end();
++	static void shutdown();
++};

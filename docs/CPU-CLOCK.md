@@ -109,7 +109,15 @@ Passes 3 and 4 were short (110 to 130 s). The CPU clock shortens the boot; the m
 3. Docked numbers. With `gpu_mhz=460`, docked play runs the GPU below its 768 MHz default (section 2).
 4. Temperature and battery drain at 1785 MHz in handheld mode.
 
-## 8. Source of the change
+## 8. Source of the change and rebuild
 
-- Overlay diff (only `clock_log_switch.{h,cpp}` changed, `os_switch.cpp` and `SCsub` as in `release-nro`): `work/cpu-clock/cpu-clock.diff`. Previous overlay: `work/cpu-clock/overlay-before/` and `/work/platform-overlay.pre-cpu` on the volume.
-- Build script: `work/cpu-clock/build-cpu.sh` (`/work/build-cpu.sh` on the volume). Same SCons arguments, strip and `elf2nro` inputs as `work/release-nro/build-both.sh`. Log: `work/cpu-clock/build-cpu.log`.
+- Tracked source: `patches/bavvtm-30230a1-platform-overlay.patch`. It holds every port change to bavvtm's `platform-overlay/`: `clock_log_switch.{h,cpp}` with this clock request, `perf_log_switch.{h,cpp}` (`--perf-log`), `NetSocketSwitch` and `switch_net_policy.h`, and the matching edits to `SCsub` and `os_switch.cpp`. Applied to a clean bavvtm `30230a1` checkout, it reproduces the overlay that built `release-nro2` and `debug-nro5` file for file (the only extra file on the build volume is the generated `romfs/applet_splash.rgba.z`).
+- Build step: `tools/template/build_templates.sh`. It runs in the `pba-switch-build` image (`build-env/Dockerfile`) with the `pba-work` volume on `/work` and the repository on `/port`, checks that the bavvtm clone is at `30230a1`, applies the patch once, and runs the same SCons arguments, strip and `elf2nro` inputs as before:
+
+  ```
+  docker run --rm -v pba-work:/work -v "$PWD":/port:ro pba-switch-build \
+    bash /port/tools/template/build_templates.sh release debug
+  ```
+
+  `release` gives the `release-nro2` template and `debug` the `debug-nro5` one, as `pba-template-<target>.nro` in the volume's `bav/build/`. The icon, NACP and romfs come from the volume's `nro-assets/` and are not in the repository.
+- Pending: the script has not yet run end to end. The full rebuild and the sha256 comparison with `release-nro2` and `debug-nro5` (section 1) are still to do.
